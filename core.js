@@ -76,14 +76,12 @@ export function buildPrintable(parts, opts, libs) {
   // ---------- decals -> relief
   let nFeat = 0;
   for (const d of decals) {
-    const { w, h, alpha } = d.image;
-    const vals = new Float64Array(w * h);
-    for (let i = 0; i < w * h; i++) vals[i] = alpha[i];
-    const polys = contours().size([w, h]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
+    const { W, H: HH, vals, u0, v0, w, h } = decalField(d, opts.darkThreshold ?? 0.62);
+    const polys = contours().size([W, HH]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
     const dTris = triList(d);
     for (const poly of polys) {
-      const rings = poly.map(r => r.slice(0, -1).map(([x, y]) => [x / w, y / h]));
-      if (Math.abs(ringArea(rings[0])) * w * h < 4) continue; // speck
+      const rings = poly.map(r => r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]));
+      if (Math.abs(ringArea(rings[0])) * w * h < 6) continue; // speck
       const flat = [], holes = [];
       for (const r of rings) { if (flat.length) holes.push(flat.length / 2); for (const q of r) flat.push(q[0], q[1]); }
       let uvs = []; for (let i = 0; i < flat.length; i += 2) uvs.push([flat[i], flat[i + 1]]);
@@ -154,7 +152,32 @@ export function toSTL(positions) {
 }
 
 // ---------- helpers
-function hasAlpha(img) { let t = 0; for (let i = 0; i < img.alpha.length; i += 7) if (img.alpha[i] < 128) { t++; if (t > 10) return true; } return false; }
+function hasAlpha(img) { let t = 0; for (let i = 3; i < img.data.length; i += 28) if (img.data[i] < 128) { t++; if (t > 10) return true; } return false; }
+
+// Relief field of a decal: opaque AND dark pixels (white of the eyes, teeth stay flat).
+// The texture is laid out over every UV tile the mesh uses, honouring repeat / mirrored repeat.
+function decalField(d, thr) {
+  const { w, h, data } = d.image;
+  const base = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const a = data[4 * i + 3], lum = (0.299 * data[4 * i] + 0.587 * data[4 * i + 1] + 0.114 * data[4 * i + 2]) / 255;
+    base[i] = Math.min(a, 255 * Math.min(1, Math.max(0, (thr + 0.08 - lum) / 0.16)));
+  }
+  let mu = [Infinity, Infinity], Mu = [-Infinity, -Infinity];
+  for (let i = 0; i < d.uv.length; i += 2) for (let k = 0; k < 2; k++) { mu[k] = Math.min(mu[k], d.uv[i + k]); Mu[k] = Math.max(Mu[k], d.uv[i + k]); }
+  const wrap = [d.wrapS || 'repeat', d.wrapT || 'repeat'];
+  const r = [0, 1].map(k => wrap[k] === 'clamp' ? [0, 1] : [Math.max(-2, Math.floor(mu[k] + 1e-6)), Math.min(3, Math.ceil(Mu[k] - 1e-6))]);
+  const tx = r[0][1] - r[0][0], ty = r[1][1] - r[1][0], W = w * tx, H = h * ty;
+  const vals = new Float64Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const ti = Math.floor(y / h) + r[1][0]; let ly = y % h; if (wrap[1] === 'mirror' && (ti & 1)) ly = h - 1 - ly;
+    for (let x = 0; x < W; x++) {
+      const tj = Math.floor(x / w) + r[0][0]; let lx = x % w; if (wrap[0] === 'mirror' && (tj & 1)) lx = w - 1 - lx;
+      vals[y * W + x] = base[ly * w + lx];
+    }
+  }
+  return { W, H, vals, u0: r[0][0], v0: r[1][0], w, h };
+}
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
