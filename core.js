@@ -1,0 +1,301 @@
+// Mii GLB -> printable mesh. Keeps original geometry, caps small holes,
+// and turns transparent face decals (eyes, brows, mouth, nose line) into raised relief.
+// Pure JS. Needs earcut + d3-contour passed in (works in browser and node).
+
+export function buildPrintable(parts, opts, libs) {
+  const { earcut, contours } = libs;
+  const targetH = opts.heightMM ?? 100;
+  const reliefMM = opts.reliefMM ?? 0.6;
+  const depthMM = opts.depthMM ?? 0.8;
+  const maxEdgeMM = opts.maxEdgeMM ?? 2.5;
+  const log = opts.log ?? (() => {});
+
+  const decals = parts.filter(p => p.image && p.uv && hasAlpha(p.image));
+  const solids = parts.filter(p => !decals.includes(p));
+  if (!solids.length) throw new Error('Aucune pièce solide trouvée dans le fichier.');
+  let heads = solids.filter(p => /face|nose|head/i.test(p.name || ''));
+  if (!heads.length) heads = solids;
+
+  // scale: model units -> mm
+  let minY = Infinity, maxY = -Infinity;
+  for (const p of solids) for (let i = 1; i < p.pos.length; i += 3) { minY = Math.min(minY, p.pos[i]); maxY = Math.max(maxY, p.pos[i]); }
+  const S = targetH / (maxY - minY);
+  const relief = reliefMM / S, depth = depthMM / S, maxEdge = maxEdgeMM / S;
+
+  const out = []; // flat triangle soup in model units
+  const pushTri = (a, b, c) => out.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+
+  // ---------- solids: weld + cap holes, geometry untouched otherwise
+  let capped = 0; const smoothHeads = [];
+  const smooth = opts.smooth ?? 3, creaseDeg = opts.creaseDeg ?? 55;
+  for (const p of solids) {
+    const { verts, tris } = weld(p.pos, p.idx);
+    const loops = boundaryLoops(tris);
+    for (const loop of loops) {
+      if (loop.length < 3) continue;
+      const c = [0, 0, 0];
+      for (const v of loop) for (let k = 0; k < 3; k++) c[k] += verts[v][k] / loop.length;
+      const ci = verts.push(c) - 1;
+      // loop follows boundary edge direction a->b as in existing faces; cap uses b->a
+      for (let i = 0; i < loop.length; i++) tris.push([loop[(i + 1) % loop.length], loop[i], ci]);
+      capped++;
+    }
+    let V = verts, Tr = tris;
+    for (let l = 0; l < smooth; l++) ({ V, T: Tr } = loopSubdivide(V, Tr, creaseDeg));
+    for (const t of Tr) pushTri(V[t[0]], V[t[1]], V[t[2]]);
+    if (heads.includes(p)) smoothHeads.push({ V, T: Tr });
+  }
+  log(`${solids.length} pièces ${smooth ? 'lissées (niveau ' + smooth + ')' : 'gardées telles quelles'}, ${capped} trous bouchés`);
+
+  const featureStart = out.length / 9;
+  // head triangles for projection (with vertex normals)
+  // coarse head (original) for a fast first hit, smoothed head in a hash grid for the exact hit
+  const coarse = [];
+  for (const h of heads) {
+    const n = h.idx ? h.idx.length : h.pos.length / 3;
+    for (let i = 0; i < n; i += 3) {
+      const ids = [0, 1, 2].map(k => h.idx ? h.idx[i + k] : i + k);
+      coarse.push({ P: ids.map(j => [h.pos[3 * j], h.pos[3 * j + 1], h.pos[3 * j + 2]]) });
+    }
+  }
+  const fine = [];
+  for (const { V, T } of smoothHeads) {
+    const VN = V.map(() => [0, 0, 0]);
+    for (const t of T) { const n = cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]])); for (const i of t) { VN[i][0] += n[0]; VN[i][1] += n[1]; VN[i][2] += n[2]; } }
+    for (const t of T) { const P = t.map(i => V[i]); fine.push({ P, N: t.map(i => norm(VN[i])), fn: norm(cross(sub(P[1], P[0]), sub(P[2], P[0]))) }); }
+  }
+  const H = maxY - minY, cell = H * 0.01, grid = new Map();
+  const ck = (x, y, z) => x + ',' + y + ',' + z;
+  fine.forEach((t, i) => {
+    const lo = [0, 1, 2].map(k => Math.floor(Math.min(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
+    const hi = [0, 1, 2].map(k => Math.floor(Math.max(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
+    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) { const k = ck(x, y, z); let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(i); }
+  });
+  const headTris = { coarse, fine, grid, cell, ck, R: H * 0.03 };
+
+  // ---------- decals -> relief
+  let nFeat = 0;
+  for (const d of decals) {
+    const { w, h, alpha } = d.image;
+    const vals = new Float64Array(w * h);
+    for (let i = 0; i < w * h; i++) vals[i] = alpha[i];
+    const polys = contours().size([w, h]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
+    const dTris = triList(d);
+    for (const poly of polys) {
+      const rings = poly.map(r => r.slice(0, -1).map(([x, y]) => [x / w, y / h]));
+      if (Math.abs(ringArea(rings[0])) * w * h < 4) continue; // speck
+      const flat = [], holes = [];
+      for (const r of rings) { if (flat.length) holes.push(flat.length / 2); for (const q of r) flat.push(q[0], q[1]); }
+      let uvs = []; for (let i = 0; i < flat.length; i += 2) uvs.push([flat[i], flat[i + 1]]);
+      let tri = earcut(flat, holes.length ? holes : null, 2);
+      let T = []; for (let i = 0; i < tri.length; i += 3) T.push([tri[i], tri[i + 1], tri[i + 2]]);
+      // lift, refine (uniform midpoint subdivision keeps mesh conforming)
+      let L;
+      for (let lvl = 0; ; lvl++) {
+        L = uvs.map(uv => liftUV(uv, dTris, headTris, d));
+        let me = 0;
+        for (const t of T) for (let k = 0; k < 3; k++) { const a = L[t[k]], b = L[t[(k + 1) % 3]]; if (a && b) me = Math.max(me, len(sub(a.p, b.p))); }
+        if (me <= maxEdge || lvl >= 5) break;
+        ({ uvs, T } = subdivide(uvs, T));
+      }
+      if (L.some(x => !x)) T = T.filter(t => t.every(i => L[i]));
+      if (!T.length) continue;
+      const top = L.map(x => x && add(x.p, mul(x.n, relief)));
+      const bot = L.map(x => x && sub(x.p, mul(x.n, depth)));
+      // orient each triangle so its top faces outward
+      T = T.map(t => {
+        const nn = cross(sub(top[t[1]], top[t[0]]), sub(top[t[2]], top[t[0]]));
+        const avg = add(add(L[t[0]].n, L[t[1]].n), L[t[2]].n);
+        return dot(nn, avg) >= 0 ? t : [t[0], t[2], t[1]];
+      });
+      for (const t of T) { pushTri(top[t[0]], top[t[1]], top[t[2]]); pushTri(bot[t[0]], bot[t[2]], bot[t[1]]); }
+      // side walls on boundary edges
+      const ec = new Map();
+      for (const t of T) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; const key = a < b ? a + ',' + b : b + ',' + a; ec.set(key, (ec.get(key) || 0) + 1); }
+      for (const t of T) for (let k = 0; k < 3; k++) {
+        const a = t[k], b = t[(k + 1) % 3]; const key = a < b ? a + ',' + b : b + ',' + a;
+        if (ec.get(key) !== 1) continue;
+        pushTri(top[b], top[a], bot[a]); pushTri(top[b], bot[a], bot[b]);
+      }
+      nFeat++;
+    }
+  }
+  log(`${nFeat} éléments du visage mis en relief`);
+
+  // ---------- to mm, z-up, on the bed, centred
+  const n = out.length;
+  const res = new Float32Array(n);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i += 3) {
+    const x = out[i] * S, y = -out[i + 2] * S, z = out[i + 1] * S;
+    res[i] = x; res[i + 1] = y; res[i + 2] = z;
+    lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
+    hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); hi[2] = Math.max(hi[2], z);
+  }
+  const off = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]];
+  for (let i = 0; i < n; i += 3) { res[i] -= off[0]; res[i + 1] -= off[1]; res[i + 2] -= off[2]; }
+  return { positions: res, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
+}
+
+export function toSTL(positions) {
+  const nt = positions.length / 9;
+  const buf = new ArrayBuffer(84 + nt * 50); const dv = new DataView(buf);
+  dv.setUint32(80, nt, true);
+  let o = 84;
+  for (let t = 0; t < nt; t++) {
+    const p = positions.subarray(t * 9, t * 9 + 9);
+    const nn = norm(cross([p[3] - p[0], p[4] - p[1], p[5] - p[2]], [p[6] - p[0], p[7] - p[1], p[8] - p[2]]));
+    for (let k = 0; k < 3; k++) dv.setFloat32(o + 4 * k, nn[k] || 0, true);
+    o += 12;
+    for (let k = 0; k < 9; k++) { dv.setFloat32(o, p[k], true); o += 4; }
+    o += 2;
+  }
+  return buf;
+}
+
+// ---------- helpers
+function hasAlpha(img) { let t = 0; for (let i = 0; i < img.alpha.length; i += 7) if (img.alpha[i] < 128) { t++; if (t > 10) return true; } return false; }
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function ringArea(r) { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+
+function weld(pos, idx) {
+  const map = new Map(), verts = [], remap = [];
+  const nv = pos.length / 3;
+  for (let i = 0; i < nv; i++) {
+    const key = `${Math.round(pos[3 * i] * 1e5)},${Math.round(pos[3 * i + 1] * 1e5)},${Math.round(pos[3 * i + 2] * 1e5)}`;
+    let j = map.get(key);
+    if (j === undefined) { j = verts.push([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]) - 1; map.set(key, j); }
+    remap[i] = j;
+  }
+  const tris = [];
+  const n = idx ? idx.length : nv;
+  for (let i = 0; i < n; i += 3) {
+    const t = [0, 1, 2].map(k => remap[idx ? idx[i + k] : i + k]);
+    if (t[0] !== t[1] && t[1] !== t[2] && t[0] !== t[2]) tris.push(t);
+  }
+  return { verts, tris };
+}
+
+function boundaryLoops(tris) {
+  const cnt = new Map();
+  for (const t of tris) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; cnt.set(a + ',' + b, 1); }
+  const next = new Map();
+  for (const t of tris) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; if (!cnt.has(b + ',' + a)) next.set(a, b); }
+  const loops = [], seen = new Set();
+  for (const s of next.keys()) {
+    if (seen.has(s)) continue;
+    const loop = []; let v = s;
+    while (v !== undefined && !seen.has(v)) { seen.add(v); loop.push(v); v = next.get(v); }
+    if (v === s) loops.push(loop);
+  }
+  return loops;
+}
+
+function triList(d) {
+  const n = d.idx ? d.idx.length : d.pos.length / 3, L = [];
+  for (let i = 0; i < n; i += 3) {
+    const ids = [0, 1, 2].map(k => d.idx ? d.idx[i + k] : i + k);
+    const U = ids.map(j => [d.uv[2 * j], d.uv[2 * j + 1]]);
+    L.push({
+      U, P: ids.map(j => [d.pos[3 * j], d.pos[3 * j + 1], d.pos[3 * j + 2]]),
+      N: d.nrm ? ids.map(j => [d.nrm[3 * j], d.nrm[3 * j + 1], d.nrm[3 * j + 2]]) : null,
+      bb: [Math.min(U[0][0], U[1][0], U[2][0]), Math.min(U[0][1], U[1][1], U[2][1]), Math.max(U[0][0], U[1][0], U[2][0]), Math.max(U[0][1], U[1][1], U[2][1])],
+    });
+  }
+  return L;
+}
+
+function bary2(p, a, b, c) {
+  const v0 = [b[0] - a[0], b[1] - a[1]], v1 = [c[0] - a[0], c[1] - a[1]], v2 = [p[0] - a[0], p[1] - a[1]];
+  const den = v0[0] * v1[1] - v1[0] * v0[1]; if (Math.abs(den) < 1e-14) return null;
+  const v = (v2[0] * v1[1] - v1[0] * v2[1]) / den, w = (v0[0] * v2[1] - v2[0] * v0[1]) / den;
+  return [1 - v - w, v, w];
+}
+const interp = (A, b) => [0, 1, 2].map(k => A[0][k] * b[0] + A[1][k] * b[1] + A[2][k] * b[2]);
+
+function liftUV(uv, dTris, headTris) {
+  const e = 1e-7;
+  for (const t of dTris) {
+    if (uv[0] < t.bb[0] - e || uv[0] > t.bb[2] + e || uv[1] < t.bb[1] - e || uv[1] > t.bb[3] + e) continue;
+    const b = bary2(uv, ...t.U); if (!b || b[0] < -e || b[1] < -e || b[2] < -e) continue;
+    const p = interp(t.P, b);
+    const n = norm(t.N ? interp(t.N, b) : cross(sub(t.P[1], t.P[0]), sub(t.P[2], t.P[0])));
+    // project onto the head along -n
+    const o = add(p, mul(n, 10)), dir = mul(n, -1);
+    let c0 = null;
+    for (const h of headTris.coarse) { const r = rayTri(o, dir, h.P); if (r && (!c0 || r.t < c0.t)) c0 = r; }
+    let best = null;
+    if (c0) {
+      const { grid, cell, ck, R, fine } = headTris, seen = new Set();
+      for (let s = -R; s <= R; s += cell * 0.5) {
+        const q = add(o, mul(dir, c0.t + s));
+        const cx = Math.floor(q[0] / cell), cy = Math.floor(q[1] / cell), cz = Math.floor(q[2] / cell);
+        for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) for (let z = cz - 1; z <= cz + 1; z++) {
+          const L = grid.get(ck(x, y, z)); if (!L) continue;
+          for (const i of L) { if (seen.has(i)) continue; seen.add(i); const r = rayTri(o, dir, fine[i].P); if (r && (!best || r.t < best.t)) best = { ...r, h: fine[i] }; }
+        }
+      }
+    }
+    if (!best) return { p, n };
+    const hp = add(o, mul(dir, best.t));
+    const bb = [1 - best.u - best.v, best.u, best.v];
+    let hn = best.h.N ? norm(interp(best.h.N, bb)) : best.h.fn;
+    if (dot(hn, n) < 0) hn = mul(hn, -1);
+    return { p: hp, n: hn };
+  }
+  return null;
+}
+
+function rayTri(o, d, P) {
+  const e1 = sub(P[1], P[0]), e2 = sub(P[2], P[0]), pv = cross(d, e2), det = dot(e1, pv);
+  if (Math.abs(det) < 1e-12) return null;
+  const inv = 1 / det, tv = sub(o, P[0]), u = dot(tv, pv) * inv; if (u < 0 || u > 1) return null;
+  const qv = cross(tv, e1), v = dot(d, qv) * inv; if (v < 0 || u + v > 1) return null;
+  const t = dot(e2, qv) * inv; return t > 0 ? { t, u, v } : null;
+}
+
+function subdivide(uvs, T) {
+  uvs = uvs.slice(); const mid = new Map(), NT = [];
+  const m = (a, b) => { const k = a < b ? a + ',' + b : b + ',' + a; let i = mid.get(k); if (i === undefined) { i = uvs.push([(uvs[a][0] + uvs[b][0]) / 2, (uvs[a][1] + uvs[b][1]) / 2]) - 1; mid.set(k, i); } return i; };
+  for (const [a, b, c] of T) { const ab = m(a, b), bc = m(b, c), ca = m(c, a); NT.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]); }
+  return { uvs, T: NT };
+}
+
+// Loop subdivision with sharp creases (edges whose faces meet at more than creaseDeg stay sharp)
+function loopSubdivide(V, T, creaseDeg) {
+  const cosT = Math.cos(creaseDeg * Math.PI / 180);
+  const FN = T.map(t => norm(cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]]))));
+  const E = new Map(); const ek = (a, b) => a < b ? a + ',' + b : b + ',' + a;
+  T.forEach((t, fi) => { for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3], key = ek(a, b); let e = E.get(key); if (!e) E.set(key, e = { a, b, f: [], opp: [] }); e.f.push(fi); e.opp.push(t[(k + 2) % 3]); } });
+  const nb = V.map(() => new Set()), creaseNb = V.map(() => []);
+  const NV = V.slice();
+  for (const e of E.values()) {
+    nb[e.a].add(e.b); nb[e.b].add(e.a);
+    e.crease = e.f.length !== 2 || dot(FN[e.f[0]], FN[e.f[1]]) < cosT;
+    if (e.crease) { creaseNb[e.a].push(e.b); creaseNb[e.b].push(e.a); }
+    const A = V[e.a], B = V[e.b];
+    const p = e.crease ? mul(add(A, B), 0.5) : add(mul(add(A, B), 3 / 8), mul(add(V[e.opp[0]], V[e.opp[1]]), 1 / 8));
+    e.mid = NV.push(p) - 1;
+  }
+  for (let i = 0; i < V.length; i++) {
+    const c = creaseNb[i];
+    if (c.length > 2) continue;
+    if (c.length === 2) { NV[i] = add(mul(V[i], 3 / 4), mul(add(V[c[0]], V[c[1]]), 1 / 8)); continue; }
+    const n = nb[i].size; if (n < 3) continue;
+    const beta = n === 3 ? 3 / 16 : 3 / (8 * n);
+    let s = [0, 0, 0]; for (const j of nb[i]) s = add(s, V[j]);
+    NV[i] = add(mul(V[i], 1 - n * beta), mul(s, beta));
+  }
+  const NT = [];
+  for (const [a, b, c] of T) {
+    const ab = E.get(ek(a, b)).mid, bc = E.get(ek(b, c)).mid, ca = E.get(ek(c, a)).mid;
+    NT.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+  }
+  return { V: NV, T: NT };
+}
