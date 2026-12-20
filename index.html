@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mii vers impression 3D</title>
-<meta name="description" content="Outil qui transforme un Mii exporté en .glb en figurine imprimable en 3D. On dépose le fichier, on choisit une pose parmi 30 ou on la règle à la main, on ajoute un socle avec le nom du Mii, on répartit les couleurs sur ses filaments, puis on télécharge un 3MF multicolore ou un STL. Le visage est mis en relief et les facettes peuvent être lissées.">
+<meta name="description" content="Outil qui transforme un Mii exporté en .glb en figurine imprimable en 3D. On dépose un ou plusieurs fichiers, on choisit une pose parmi 30 pour chaque Mii ou on la règle à la main, on ajoute un socle avec le nom du Mii, on répartit les couleurs sur ses filaments, puis on télécharge un 3MF multicolore ou un STL. Le visage est mis en relief et les facettes peuvent être lissées.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=M+PLUS+Rounded+1c:wght@800&display=swap" rel="stylesheet">
 <style>
@@ -61,6 +61,12 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 #slots{display:flex;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--mute)}
 #slots span{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:3px 9px 3px 4px}
 #slots i{width:16px;height:16px;border-radius:50%;display:inline-block;border:1px solid var(--line)}
+#miis{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{display:inline-flex;align-items:center;border:2px solid var(--line);border-radius:999px;background:var(--soft);overflow:hidden}
+.chip[aria-current=true]{border-color:var(--acc);background:var(--acc2)}
+.chip button{border:0;background:none;cursor:pointer;height:40px;padding:0 12px;font-weight:700}
+.chip button.x{padding:0 10px 0 4px;color:var(--mute);font-weight:400}
+#addMii{border:2px dashed var(--line);border-radius:999px;background:none;height:44px;padding:0 14px;cursor:pointer;font-weight:600}
 #log{font-size:14px;color:var(--mute);margin:0;padding-left:18px}#log li.err{color:#d0302f}
 .view{position:sticky;top:12px;border-radius:14px;background:var(--soft);height:calc(100vh - 24px);min-height:480px;overflow:hidden}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -71,15 +77,19 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 </style>
 <header><div class="w">
 <h1>Mii vers impression 3D</h1>
-<p>Dépose le .glb de ton Mii, choisis une pose, ajoute un socle avec son nom, et récupère un 3MF en couleurs (ou un STL) prêt pour le slicer. Le visage est mis en relief.</p>
+<p>Dépose un ou plusieurs .glb de Mii, choisis une pose pour chacun, ajoute un socle avec leurs noms, et récupère un 3MF en couleurs (ou un STL) prêt pour le slicer. Les visages sont mis en relief.</p>
 </div></header>
 <main>
 <div class="panel">
-  <div id="drop" tabindex="0" role="button" aria-label="Choisir un fichier .glb"><b>Dépose ton fichier .glb</b><span>exporté depuis Mii Creator, ou clique pour le choisir</span></div>
-  <input id="file" type="file" accept=".glb,model/gltf-binary" hidden>
+  <div id="drop" tabindex="0" role="button" aria-label="Choisir des fichiers .glb"><b>Dépose un ou plusieurs .glb</b><span>exportés depuis Mii Creator, ou clique pour les choisir</span></div>
+  <input id="file" type="file" accept=".glb,model/gltf-binary" multiple hidden>
+  <div id="miisBox" hidden>
+    <h3 style="margin:0 0 6px">Tes Mii (clique pour régler sa pose)</h3>
+    <div id="miis"></div>
+  </div>
 
   <details id="secPose" open aria-disabled="true">
-    <summary>Pose</summary>
+    <summary id="poseTitle">Pose</summary>
     <div class="box">
       <div id="poses" role="group" aria-label="Poses"></div>
       <h3>Tête</h3>
@@ -88,10 +98,15 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
       <div id="slArms"></div>
       <h3>Jambes et buste</h3>
       <div id="slLegs"></div>
-      <button class="btn" id="resetManual">Remettre les réglages à zéro</button>
+      <h3>Place dans la scène</h3>
+      <div id="slPlace"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <button class="btn" id="resetManual">Remettre la pose à zéro</button>
+        <button class="btn" id="arrange">Réaligner tous les Mii</button>
+      </div>
       <h3>Reprendre un réglage de Mii Creator</h3>
       <textarea id="state" placeholder="Dans Mii Creator : Custom Render, « Copier l'état », puis colle ici"></textarea>
-      <button class="btn" id="applyState">Appliquer l'état</button>
+      <button class="btn" id="applyState">Appliquer l'état à ce Mii</button>
     </div>
   </details>
 
@@ -101,17 +116,17 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
       <div class="shapes" role="group" aria-label="Forme du socle">
         <button data-s="none">Aucun</button><button data-s="round" aria-pressed="true">Rond</button><button data-s="oval">Ovale</button><button data-s="rect">Carré</button><button data-s="hex">Hexa</button>
       </div>
-      <label class="row">Nom sur le socle<input id="name" type="text" maxlength="24" placeholder="ex. Lorenzo"></label>
+      <label class="row">Texte sur le socle<input id="name" type="text" maxlength="40" placeholder="ex. Lorenzo & Ben"></label>
       <label class="row">Hauteur des lettres (mm)<input id="textH" type="number" min="3" max="20" step="0.5" value="7"></label>
       <label class="row">Épaisseur du socle (mm)<input id="baseT" type="number" min="2" max="15" step="0.5" value="4"></label>
-      <label class="row">Marge autour (mm)<input id="margin" type="number" min="1" max="30" step="1" value="5"><small>Espace entre les pieds (ou le nom) et le bord.</small></label>
+      <label class="row">Marge autour (mm)<input id="margin" type="number" min="1" max="30" step="1" value="5"><small>Espace entre les pieds (ou le texte) et le bord.</small></label>
     </div>
   </details>
 
   <details id="secColor" open aria-disabled="true">
     <summary>Couleurs</summary>
     <div class="box">
-      <label class="row">Nombre de filaments<select id="nfil"><option value="1">1 (une couleur)</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4 (un AMS)</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8 (deux AMS)</option></select><small>Les couleurs proches sont regroupées automatiquement. Tu peux changer le filament de chaque ligne.</small></label>
+      <label class="row">Nombre de filaments<select id="nfil"><option value="1">1 (une couleur)</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4 (un AMS)</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8 (deux AMS)</option></select><small>Les couleurs proches sont regroupées automatiquement, même entre Mii. Tu peux changer le filament de chaque ligne.</small></label>
       <div id="colors"></div>
       <div id="slots"></div>
     </div>
@@ -120,7 +135,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
   <details id="secPrint" aria-disabled="true">
     <summary>Impression</summary>
     <div class="box">
-      <label class="row">Hauteur du Mii debout (mm)<input id="h" type="number" min="30" max="400" step="5" value="100"><small>Taille de référence, sans le socle. La pose ne change pas l'échelle.</small></label>
+      <label class="row">Hauteur du plus grand Mii debout (mm)<input id="h" type="number" min="30" max="400" step="5" value="100"><small>Taille de référence, sans le socle. Les poses ne changent pas l'échelle, et les Mii gardent leurs tailles relatives.</small></label>
       <label class="row">Lissage<select id="s"><option value="0">Aucun (original)</option><option value="1">Léger</option><option value="2">Moyen</option><option value="3" selected>Fort</option></select></label>
       <label class="row">Relief du visage (mm)<input id="r" type="number" min="0.2" max="3" step="0.1" value="0.6"></label>
     </div>
@@ -143,9 +158,9 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 <h2>Comment ça marche</h2>
 <ul>
 <li>Le visage du .glb est une image transparente. L'outil transforme ses traits foncés (contours, iris, sourcils, moustache, lunettes) en relief posé sur la tête. Le blanc des yeux et les dents restent à plat.</li>
-<li>Les 30 poses viennent des corps Wii U et Miitomo utilisés par Mii Creator. Elles sont transférées sur le squelette de ton Mii, puis ajustables avec les curseurs.</li>
-<li>Le socle s'adapte à la pose. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
-<li>Le fichier 3MF est « peint » : chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer. Dans le slicer, règle simplement la couleur de chaque filament comme indiqué dans la section Couleurs.</li>
+<li>Les 30 poses viennent des corps Wii U et Miitomo utilisés par Mii Creator. Elles sont transférées sur le squelette de chaque Mii, puis ajustables avec les curseurs. Chaque Mii a sa pose et sa place.</li>
+<li>Le socle englobe tous les Mii. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
+<li>Le fichier 3MF est « peint » : chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer. Dans le slicer, règle la couleur de chaque filament comme indiqué dans la section Couleurs.</li>
 <li>Pour l'impression : supports activés (bras, tête), couche de 0,12 à 0,16 mm. En dessous de 8 cm, les traits fins deviennent difficiles avec une buse de 0,4.</li>
 <li>Ce site n'est pas affilié à Nintendo. Merci à Mii Creator (mii.nxw.pw) pour les exports et les poses.</li>
 </ul>
@@ -177,8 +192,11 @@ const logEl = $('log');
 const log = (t, err) => { const li = document.createElement('li'); li.textContent = t; if (err) li.className = 'err'; logEl.append(li); };
 const FONT = '"M PLUS Rounded 1c", "Arial Rounded MT Bold", system-ui, sans-serif';
 const libs = { earcut, contours };
-let gltf = null, poser = null, S = 1, baseName = 'mii', POSES = null;
-let curPose = null, manual = {}, headQuat = null, shape = 'round';
+const SINK = 0.6;
+let POSES = null, S = 1, shape = 'round';
+// one entry per Mii: { name, gltf, root, poser, pose, manual, headQuat, place:{x,y,rot}, faceClusters, thumbs }
+const miis = []; let active = -1;
+const cur = () => miis[active];
 
 // ---------- viewer
 const canvas = $('cv');
@@ -196,14 +214,27 @@ const resize = () => { const r = canvas.parentElement.getBoundingClientRect(); r
 new ResizeObserver(resize).observe(canvas.parentElement);
 renderer.setAnimationLoop(() => { ctl.update(); renderer.render(scene, cam); });
 
-// ---------- reading the posed model into plain arrays
+// ---------- colours helpers
+const hexToRgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
+const rgbToHex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function colorName(c) {
+  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, sat = mx - mn;
+  if (l < 0.13) return 'noir'; if (sat < 0.12) return l > 0.8 ? 'blanc' : 'gris';
+  let h = mx === r ? ((g - b) / sat) % 6 : mx === g ? (b - r) / sat + 2 : (r - g) / sat + 4; h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return l < 0.35 ? 'marron' : 'rouge';
+  if (h < 45) return l < 0.45 ? 'marron' : 'orange'; if (h < 70) return 'jaune'; if (h < 170) return 'vert';
+  if (h < 255) return 'bleu'; if (h < 290) return 'violet'; return 'rose';
+}
+
+// ---------- reading a (posed, placed) Mii into plain arrays, model units, world space
 const wr = c => c === THREE.MirroredRepeatWrapping ? 'mirror' : c === THREE.ClampToEdgeWrapping ? 'clamp' : 'repeat';
 const imgCache = new Map();
 function readParts(root) {
   root.updateMatrixWorld(true);
   const out = [], v = new THREE.Vector3(), nm = new THREE.Matrix3();
   root.traverse(o => {
-    if (!o.isMesh || !o.geometry?.attributes?.position || o.userData.helper) return;
+    if (!o.isMesh || !o.geometry?.attributes?.position) return;
     const g = o.geometry, n = g.attributes.position.count;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); pos[3 * i] = v.x; pos[3 * i + 1] = v.y; pos[3 * i + 2] = v.z; }
@@ -238,182 +269,216 @@ function rawMM(parts) {
 }
 const mmToModel = arr => { const o = new Float32Array(arr.length); for (let i = 0; i < arr.length; i += 3) { o[i] = arr[i] / S; o[i + 1] = arr[i + 2] / S; o[i + 2] = -arr[i + 1] / S; } return o; };
 
-function baseOpts(fp) {
-  return { footprint: fp, shape, margin: +$('margin').value || 5, thickness: +$('baseT').value || 4, name: $('name').value, textHeight: +$('textH').value || 7, textRelief: 1, font: FONT, minHalf: (+$('h').value || 100) * 0.16 };
+// ---------- pose + placement of one Mii: posed, turned, moved, feet on the floor (y = 0)
+function placeMii(m) {
+  m.root.position.set(0, 0, 0); m.root.rotation.set(0, 0, 0);
+  m.poser?.apply(m.pose, m.manual, m.headQuat);
+  m.root.rotation.y = m.place.rot * Math.PI / 180;
+  m.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(m.root, true);
+  m.root.position.set(m.place.x / S, -box.min.y, -m.place.y / S);
+  m.root.updateMatrixWorld(true);
 }
-const SINK = 0.6;
-function makeBase(miiMM, minZ) {
-  if (shape === 'none') return null;
-  const fp = footprintOf(miiMM);
+const allMM = () => miis.map(m => rawMM(readParts(m.root)));
+function unionFootprint(list) {
+  let fp = null;
+  for (const mm of list) {
+    const f = footprintOf(mm);
+    fp = fp ? { x0: Math.min(fp.x0, f.x0), x1: Math.max(fp.x1, f.x1), y0: Math.min(fp.y0, f.y0), y1: Math.max(fp.y1, f.y1), minZ: Math.min(fp.minZ, f.minZ), maxZ: Math.max(fp.maxZ, f.maxZ) } : f;
+  }
+  return fp;
+}
+function makeBase(mmList, minZ) {
+  if (shape === 'none' || !mmList.length) return null;
+  const fp = unionFootprint(mmList);
   if (minZ !== undefined) fp.minZ = minZ;
-  const b = buildBase(baseOpts(fp), libs);
-  const dz = fp.minZ + SINK - (+$('baseT').value || 4);
+  const T = +$('baseT').value || 4;
+  const b = buildBase({ footprint: fp, shape, margin: +$('margin').value || 5, thickness: T, name: $('name').value, textHeight: +$('textH').value || 7, textRelief: 1, font: FONT, minHalf: (+$('h').value || 100) * 0.16 }, libs);
+  const dz = fp.minZ + SINK - T;
   for (const a of [b.base, b.text]) if (a) for (let i = 2; i < a.length; i += 3) a[i] += dz;
   return b;
 }
 
 // ---------- live preview
 function refresh() {
-  if (!gltf) return;
-  poser?.apply(curPose, manual, headQuat);
-  const mm = rawMM(readParts(gltf.scene));
+  if (!miis.length) return;
+  for (const m of miis) placeMii(m);
+  const list = allMM();
   for (const o of [baseObj, textObj]) if (o) { scene.remove(o); o.geometry.dispose(); }
   baseObj = textObj = null;
-  const b = makeBase(mm);
+  const b = makeBase(list);
   if (b) {
-    const mk = (arr, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(arr), 3)); g.computeVertexNormals(); const m = new THREE.Mesh(g, mat); m.userData.helper = true; scene.add(m); return m; };
+    const mk = (arr, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(arr), 3)); g.computeVertexNormals(); const o = new THREE.Mesh(g, mat); scene.add(o); return o; };
     baseObj = mk(b.base, baseMat);
     if (b.text) textObj = mk(b.text, textMat);
   }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-  for (let i = 0; i < mm.length; i += 3) { x0 = Math.min(x0, mm[i]); x1 = Math.max(x1, mm[i]); y0 = Math.min(y0, mm[i + 1]); y1 = Math.max(y1, mm[i + 1]); z0 = Math.min(z0, mm[i + 2]); z1 = Math.max(z1, mm[i + 2]); }
-  if (b) for (let i = 0; i < b.base.length; i += 3) { x0 = Math.min(x0, b.base[i]); x1 = Math.max(x1, b.base[i]); y0 = Math.min(y0, b.base[i + 1]); y1 = Math.max(y1, b.base[i + 1]); z0 = Math.min(z0, b.base[i + 2]); }
+  const acc = a => { for (let i = 0; i < a.length; i += 3) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); z0 = Math.min(z0, a[i + 2]); z1 = Math.max(z1, a[i + 2]); } };
+  list.forEach(acc); if (b) acc(b.base);
   const st = $('stats'); st.style.display = 'block';
   st.textContent = `${(x1 - x0).toFixed(0)} × ${(y1 - y0).toFixed(0)} × ${(z1 - z0).toFixed(0)} mm`;
 }
 function frame() {
-  const box = new THREE.Box3().setFromObject(gltf.scene, true);
+  const box = new THREE.Box3(); for (const m of miis) box.expandByObject(m.root, true);
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
-  ctl.target.copy(c); cam.near = s.y / 100; cam.far = s.y * 50; cam.updateProjectionMatrix();
-  cam.position.set(c.x + s.y * 0.6, c.y + s.y * 0.25, c.z + s.y * 2.4); ctl.update();
+  const k = Math.max(s.y, s.x * 0.8);
+  ctl.target.copy(c); cam.near = k / 100; cam.far = k * 50; cam.updateProjectionMatrix();
+  cam.position.set(c.x + k * 0.6, c.y + k * 0.25, c.z + k * 2.4); ctl.update();
 }
+let resultObj = null;
 let tm; const soon = () => { if (resultObj) showResult(false); clearTimeout(tm); tm = setTimeout(refresh, 60); };
-// the name is traced from the font on a canvas: make sure the rounded font is loaded first
-document.fonts?.load('800 40px "M PLUS Rounded 1c"', 'Abc').then(() => { if (gltf) soon(); }).catch(() => {});
+document.fonts?.load('800 40px "M PLUS Rounded 1c"', 'Abc').then(() => { if (miis.length) soon(); }).catch(() => {});
 
-// ---------- pose thumbnails of the loaded Mii
-async function thumbs() {
-  const host = $('poses'); host.textContent = '';
+// ---------- pose thumbnails of one Mii
+function thumbs(m) {
   const list = [{ label: 'Aucune', pose: null }, ...POSES.wiiu.map((p, i) => ({ label: 'U' + (i + 1), pose: p })), ...POSES.miitomo.map((p, i) => ({ label: 'M' + (i + 1), pose: p }))];
   const tr = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); tr.setSize(96, 128);
   const ts = new THREE.Scene(); ts.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 2, 3); ts.add(d);
-  const parent = gltf.scene.parent; ts.add(gltf.scene);
+  scene.remove(m.root); ts.add(m.root);
+  m.root.position.set(0, 0, 0); m.root.rotation.set(0, 0, 0);
   const tc = new THREE.PerspectiveCamera(30, 96 / 128, 0.01, 100);
-  for (const it of list) {
-    poser.apply(it.pose, {});
-    const box = new THREE.Box3().setFromObject(gltf.scene, true), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
-    const dist = Math.max(s.y, s.x * 128 / 96) / (2 * Math.tan(15 * Math.PI / 180)) * 1.1;
-    tc.position.set(c.x, c.y, c.z + dist + s.z / 2); tc.lookAt(c); tr.render(ts, tc);
-    const b = document.createElement('button'); b.setAttribute('aria-pressed', String(it.pose === curPose)); b.title = 'Pose ' + it.label;
-    const img = document.createElement('img'); img.alt = 'Pose ' + it.label; img.src = tr.domElement.toDataURL(); b.append(img);
+  m.thumbs = list.map(it => {
+    m.poser.apply(it.pose, {});
+    const box = new THREE.Box3().setFromObject(m.root, true), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+    const dd = Math.max(s.y, s.x * 128 / 96) / (2 * Math.tan(15 * Math.PI / 180)) * 1.1;
+    tc.position.set(c.x, c.y, c.z + dd + s.z / 2); tc.lookAt(c); tr.render(ts, tc);
+    return { ...it, src: tr.domElement.toDataURL() };
+  });
+  ts.remove(m.root); scene.add(m.root); tr.dispose();
+}
+function drawPoses() {
+  const host = $('poses'); host.textContent = '';
+  const m = cur(); if (!m) return;
+  if (!m.poser) { host.textContent = "Ce modèle n'a pas de squelette : les poses ne sont pas disponibles."; return; }
+  for (const it of m.thumbs) {
+    const b = document.createElement('button'); b.setAttribute('aria-pressed', String(it.pose === m.pose)); b.title = 'Pose ' + it.label;
+    const img = document.createElement('img'); img.alt = 'Pose ' + it.label; img.src = it.src; b.append(img);
     const sp = document.createElement('span'); sp.textContent = it.label; b.append(sp);
-    b.addEventListener('click', () => { curPose = it.pose; headQuat = null; for (const x of host.children) x.setAttribute('aria-pressed', String(x === b)); soon(); });
+    b.addEventListener('click', () => { m.pose = it.pose; m.headQuat = null; for (const x of host.children) x.setAttribute('aria-pressed', String(x === b)); soon(); });
     host.append(b);
   }
-  parent.add(gltf.scene); tr.dispose();
 }
 
-// ---------- sliders
+// ---------- sliders (pose of the active Mii, and its place in the scene)
 const SL = {
   slHead: [['headYaw', 'Tourner', -80, 80], ['headPitch', 'Hocher', -40, 40], ['headRoll', 'Pencher', -40, 40]],
   slArms: [['armLRaise', 'Gauche : lever', -30, 170], ['armLFwd', 'Gauche : avant', -60, 120], ['elbowL', 'Gauche : coude', 0, 140], ['armRRaise', 'Droit : lever', -30, 170], ['armRFwd', 'Droit : avant', -60, 120], ['elbowR', 'Droit : coude', 0, 140]],
   slLegs: [['legLOut', 'Jambe G : écarter', -10, 60], ['legLFwd', 'Jambe G : avant', -50, 90], ['legROut', 'Jambe D : écarter', -10, 60], ['legRFwd', 'Jambe D : avant', -50, 90], ['bodyTurn', 'Buste : tourner', -60, 60], ['bodyBend', 'Buste : pencher', -30, 50]],
+  slPlace: [['x', 'Gauche / droite', -150, 150, 'mm'], ['y', 'Arrière / avant', -80, 80, 'mm'], ['rot', 'Tourner sur place', -180, 180, '°']],
 };
-for (const [host, defs] of Object.entries(SL)) for (const [k, label, min, max] of defs) {
+const sliders = [];
+for (const [host, defs] of Object.entries(SL)) for (const [k, label, min, max, unit = '°'] of defs) {
   const l = document.createElement('label'); l.className = 'sl';
   const t = document.createElement('span'); t.textContent = label;
   const i = document.createElement('input'); i.type = 'range'; i.min = min; i.max = max; i.value = 0; i.id = 'm_' + k;
-  const o = document.createElement('output'); o.textContent = '0°';
-  i.addEventListener('input', () => { manual[k] = +i.value; o.textContent = i.value + '°'; soon(); });
+  const o = document.createElement('output'); o.textContent = '0' + unit;
+  const isPlace = host === 'slPlace';
+  i.addEventListener('input', () => { const m = cur(); if (!m) return; if (isPlace) m.place[k] = +i.value; else m.manual[k] = +i.value; o.textContent = i.value + unit; soon(); });
+  sliders.push({ k, i, o, unit, isPlace });
   l.append(t, i, o); $(host).append(l);
 }
-$('resetManual').addEventListener('click', () => { manual = {}; headQuat = null; document.querySelectorAll('.sl input').forEach(i => { i.value = 0; i.nextElementSibling.textContent = '0°'; }); soon(); });
+function syncSliders() {
+  const m = cur(); if (!m) return;
+  for (const s of sliders) { const v = (s.isPlace ? m.place[s.k] : m.manual[s.k]) || 0; s.i.value = v; s.o.textContent = Math.round(v) + s.unit; }
+  $('poseTitle').textContent = 'Pose de ' + m.name;
+}
+$('resetManual').addEventListener('click', () => { const m = cur(); if (!m) return; m.manual = {}; m.headQuat = null; m.pose = null; drawPoses(); syncSliders(); soon(); });
+$('arrange').addEventListener('click', () => { arrange(); syncSliders(); soon(); });
 $('applyState').addEventListener('click', () => {
+  const m = cur(); if (!m) return;
   try {
     const st = JSON.parse($('state').value).state;
     const list = st.bodyModel === 'miitomo' ? POSES.miitomo : POSES.wiiu;
-    if (!st.pose) curPose = null;
-    else if (list[st.pose - 1]) curPose = list[st.pose - 1];
+    if (!st.pose) m.pose = null;
+    else if (list[st.pose - 1]) m.pose = list[st.pose - 1];
     else { log(`La pose ${st.pose} (${st.bodyModel}) n'est pas encore disponible ici : seules les poses 1 à ${list.length} le sont.`, true); return; }
-    headQuat = Array.isArray(st.headQuat) ? st.headQuat : null;
-    const idx = !curPose ? 0 : (st.bodyModel === 'miitomo' ? POSES.wiiu.length : 0) + st.pose;
-    [...$('poses').children].forEach((x, i) => x.setAttribute('aria-pressed', String(i === idx)));
-    soon(); log('État Mii Creator appliqué.');
+    m.headQuat = Array.isArray(st.headQuat) ? st.headQuat : null;
+    drawPoses(); soon(); log(`État Mii Creator appliqué à ${m.name}.`);
   } catch (e) { log("Ce texte n'est pas un état Mii Creator valide.", true); }
 });
 
-// ---------- base controls
-document.querySelectorAll('.shapes button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('.shapes button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (rows.length) drawColors(); soon(); }));
-for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); if (id === 'name' && rows.length) drawColors(); soon(); });
+// ---------- the Mii list
+function drawMiis() {
+  const host = $('miis'); host.textContent = '';
+  miis.forEach((m, i) => {
+    const c = document.createElement('span'); c.className = 'chip'; c.setAttribute('aria-current', String(i === active));
+    const b = document.createElement('button'); b.textContent = m.name; b.addEventListener('click', () => select(i));
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Retirer ' + m.name);
+    x.addEventListener('click', () => remove(i));
+    c.append(b, x); host.append(c);
+  });
+  const add = document.createElement('button'); add.id = 'addMii'; add.textContent = '+ Ajouter un Mii'; add.addEventListener('click', () => $('file').click());
+  host.append(add);
+  $('miisBox').hidden = !miis.length;
+}
+function select(i) { active = i; drawMiis(); drawPoses(); syncSliders(); }
+function remove(i) {
+  const [m] = miis.splice(i, 1); scene.remove(m.root);
+  active = Math.min(active, miis.length - 1);
+  if (!miis.length) { location.reload(); return; }
+  arrange(); setScale(); defaultName(); setupColors(); select(active); frame(); soon();
+}
+function arrange() {
+  // side by side, about one shoulder width apart, centred
+  const H = +$('h').value || 100, gap = H * 0.42, n = miis.length;
+  miis.forEach((m, i) => { m.place = { x: (i - (n - 1) / 2) * gap, y: 0, rot: 0 }; });
+}
+let autoName = '';
+function defaultName() {
+  const t = miis.map(m => m.name).filter(n => n && !/^mii$/i.test(n)).join(' & ');
+  if (!$('name').value || $('name').value === autoName) $('name').value = t.length <= 40 ? t : '';
+  autoName = $('name').value;
+}
 
+// ---------- scale: from the tallest unposed Mii, so poses never change the size
 function setScale() {
-  // scale from the unposed Mii, so poses never change the size
-  poser?.apply(null, {});
-  const parts = readParts(gltf.scene).filter(p => !(p.image && p.uv));
-  let lo = Infinity, hi = -Infinity; for (const p of parts) for (let i = 1; i < p.pos.length; i += 3) { lo = Math.min(lo, p.pos[i]); hi = Math.max(hi, p.pos[i]); }
-  S = (+$('h').value || 100) / (hi - lo);
+  let tallest = 0;
+  for (const m of miis) {
+    m.root.position.set(0, 0, 0); m.root.rotation.set(0, 0, 0); m.poser?.apply(null, {});
+    const parts = readParts(m.root).filter(p => !(p.image && p.uv));
+    let lo = Infinity, hi = -Infinity; for (const p of parts) for (let i = 1; i < p.pos.length; i += 3) { lo = Math.min(lo, p.pos[i]); hi = Math.max(hi, p.pos[i]); }
+    tallest = Math.max(tallest, hi - lo);
+  }
+  S = (+$('h').value || 100) / tallest;
 }
 
-// ---------- load
-async function load(file) {
-  if (!file) return;
-  baseName = file.name.replace(/\.[^.]+$/, '').replace(/_all_body.*$/, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').slice(0, 60) || 'mii';
-  logEl.textContent = ''; log('Lecture de ' + file.name + '…');
-  try {
-    if (gltf) scene.remove(gltf.scene);
-    gltf = await new GLTFLoader().parseAsync(await file.arrayBuffer(), '');
-    scene.add(gltf.scene); imgCache.clear();
-    poser = makePoser(THREE, gltf.scene);
-    if (!POSES) POSES = await (await fetch('./poses.json')).json();
-  } catch (e) { logEl.textContent = ''; log("Impossible de lire ce fichier. Il faut un .glb exporté depuis Mii Creator.", true); console.error(e); return; }
-  $('empty').style.display = 'none';
-  for (const id of ['secPose', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
-  if (!$('name').value) $('name').value = baseName.length <= 16 && !/^mii$/i.test(baseName) ? baseName : '';
-  curPose = null; manual = {}; headQuat = null;
-  setScale(); frame();
-  if (poser) await thumbs(); else { $('poses').textContent = "Ce modèle n'a pas de squelette : les poses ne sont pas disponibles."; }
-  refresh();
-  logEl.textContent = ''; log('Prêt. Choisis une pose, un socle et tes couleurs, puis télécharge le 3MF ou le STL.');
-  setupColors(); paintPreview();
-  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
-}
-const drop = $('drop'), fi = $('file');
-drop.addEventListener('click', () => fi.click());
-drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
-fi.addEventListener('change', () => load(fi.files[0]));
-drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
-drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); });
-
-
-// ---------- colours: groups of parts -> filaments
-const hexToRgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
-const rgbToHex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-function colorName(c) {
-  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, sat = mx - mn;
-  if (l < 0.13) return 'noir'; if (sat < 0.12) return l > 0.8 ? 'blanc' : 'gris';
-  let h = mx === r ? ((g - b) / sat) % 6 : mx === g ? (b - r) / sat + 2 : (r - g) / sat + 4; h = (h * 60 + 360) % 360;
-  if (h < 15 || h >= 345) return l < 0.35 ? 'marron' : 'rouge';
-  if (h < 45) return l < 0.45 ? 'marron' : 'orange'; if (h < 70) return 'jaune'; if (h < 170) return 'vert';
-  if (h < 255) return 'bleu'; if (h < 290) return 'violet'; return 'rose';
-}
-let rows = [], faceClusters = [];
-function faceKey(col) {
-  let best = null, bd = 1e9;
-  faceClusters.forEach((f, i) => { const d = dist(f.color, col); if (d < bd) { bd = d; best = i; } });
-  const f = faceClusters[best] || { color: col };
-  return { key: 'face' + (best ?? 0), label: 'Visage ' + colorName(f.color), color: f.color };
+// ---------- colours: groups of parts -> filaments, across all Miis
+let rows = [];
+function faceKeyFor(mi) {
+  const m = miis[mi];
+  return col => {
+    let best = 0, bd = 1e9; m.faceClusters.forEach((f, i) => { const d = dist(f.color, col); if (d < bd) { bd = d; best = i; } });
+    const f = m.faceClusters[best] || { color: col };
+    return { key: `face${best}@${mi}`, label: `${m.name} : visage ${colorName(f.color)}`, color: f.color };
+  };
 }
 function setupColors() {
-  // face features: cluster their colours
-  faceClusters = [];
-  for (const f of faceFeatureColors(readParts(gltf.scene), libs)) {
-    const c = faceClusters.find(k => dist(k.color, f.color) < 0.2);
-    if (c) { const w = c.area + f.area; c.color = c.color.map((v, i) => (v * c.area + f.color[i] * f.area) / w); c.area = w; }
-    else faceClusters.push({ color: f.color.slice(), area: f.area });
-  }
-  const seen = new Map();
-  for (const p of readParts(gltf.scene)) if (!(p.image && p.uv) && !seen.has(p.groupKey)) seen.set(p.groupKey, { id: p.groupKey, label: p.groupLabel, color: p.color });
+  const old = new Map(rows.map(r => [r.id, r]));
+  rows = [];
   const order = ['peau', 'haut', 'pantalon', 'cheveux'];
-  rows = [...seen.values()].sort((a, b) => (order.indexOf(a.id) + 99) % 99 - (order.indexOf(b.id) + 99) % 99);
-  faceClusters.sort((a, b) => b.area - a.area).forEach((f, i) => rows.push({ id: 'face' + i, label: 'Visage ' + colorName(f.color), color: f.color }));
-  rows.push({ id: 'socle', label: 'Socle', color: [0.93, 0.93, 0.95] }, { id: 'nom', label: 'Nom', color: [0.04, 0.36, 1] });
+  const multi = miis.length > 1;
+  miis.forEach((m, mi) => {
+    m.faceClusters = [];
+    for (const f of faceFeatureColors(readParts(m.root), libs)) {
+      const c = m.faceClusters.find(k => dist(k.color, f.color) < 0.2);
+      if (c) { const w = c.area + f.area; c.color = c.color.map((v, i) => (v * c.area + f.color[i] * f.area) / w); c.area = w; }
+      else m.faceClusters.push({ color: f.color.slice(), area: f.area });
+    }
+    m.faceClusters.sort((a, b) => b.area - a.area);
+    const seen = new Map();
+    for (const p of readParts(m.root)) if (!(p.image && p.uv) && !seen.has(p.groupKey)) seen.set(p.groupKey, { id: `${p.groupKey}@${mi}`, label: multi ? `${m.name} : ${p.groupLabel.toLowerCase()}` : p.groupLabel, color: p.color });
+    rows.push(...[...seen.entries()].sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99).map(e => e[1]));
+    m.faceClusters.forEach((f, i) => rows.push({ id: `face${i}@${mi}`, label: multi ? `${m.name} : visage ${colorName(f.color)}` : `Visage ${colorName(f.color)}`, color: f.color }));
+  });
+  rows.push({ id: 'socle', label: 'Socle', color: [0.93, 0.93, 0.95] }, { id: 'nom', label: 'Texte', color: [0.04, 0.36, 1] });
+  for (const r of rows) if (old.has(r.id)) r.color = old.get(r.id).color; // keep colours the user picked
   autoSlots(); drawColors();
 }
 function autoSlots() {
   const N = +$('nfil').value || 1, slots = [];
-  for (const r of rows) {
+  // biggest areas first so they get their own filament: all skins, shirts, trousers, hair, then faces, base, text
+  const prio = r => r.id.startsWith('face') ? 5 : r.id === 'socle' ? 6 : r.id === 'nom' ? 7 : ['peau', 'haut', 'pantalon', 'cheveux'].indexOf(r.id.split('@')[0]) + 1 || 4;
+  for (const r of [...rows].sort((a, b) => prio(a) - prio(b))) {
     let best = -1, bd = 1e9; slots.forEach((c, i) => { const d = dist(c, r.color); if (d < bd) { bd = d; best = i; } });
     if (best >= 0 && (bd < 0.12 || slots.length >= N)) r.slot = best + 1;
     else { slots.push(r.color); r.slot = slots.length; }
@@ -450,21 +515,60 @@ function paintPreview() {
 }
 $('nfil').addEventListener('change', () => { autoSlots(); drawColors(); paintPreview(); });
 
-// ---------- build + download
+// ---------- base controls
+document.querySelectorAll('.shapes button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('.shapes button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (rows.length) drawColors(); soon(); }));
+for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); if (id === 'name' && rows.length) drawColors(); soon(); });
+
+// ---------- load one or more files
+async function addFiles(files) {
+  files = [...files].filter(Boolean); if (!files.length) return;
+  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = true;
+  if (!POSES) POSES = await (await fetch('./poses.json')).json();
+  for (const file of files) {
+    logEl.textContent = ''; log('Lecture de ' + file.name + '…');
+    let gltf;
+    try { gltf = await new GLTFLoader().parseAsync(await file.arrayBuffer(), ''); }
+    catch (e) { log(`Impossible de lire ${file.name}. Il faut un .glb exporté depuis Mii Creator.`, true); console.error(e); continue; }
+    const name = file.name.replace(/\.[^.]+$/, '').replace(/_all_body.*$/, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').slice(0, 30) || 'Mii';
+    const root = gltf.scene; scene.add(root);
+    const m = { name: name.charAt(0).toUpperCase() + name.slice(1), root, poser: makePoser(THREE, root), pose: null, manual: {}, headQuat: null, place: { x: 0, y: 0, rot: 0 }, faceClusters: [], thumbs: [] };
+    if (m.poser) thumbs(m);
+    miis.push(m);
+  }
+  if (!miis.length) return;
+  $('empty').style.display = 'none';
+  for (const id of ['secPose', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
+  setScale(); arrange(); defaultName();
+  for (const m of miis) placeMii(m);
+  setupColors(); paintPreview();
+  select(miis.length - 1); frame(); refresh();
+  logEl.textContent = ''; log(miis.length > 1 ? `${miis.length} Mii dans la scène. Clique sur un nom pour régler sa pose et sa place.` : 'Prêt. Choisis une pose, un socle et tes couleurs, puis télécharge le 3MF ou le STL.');
+  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
+}
+const drop = $('drop'), fi = $('file');
+drop.addEventListener('click', () => fi.click());
+drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } });
+fi.addEventListener('change', () => { addFiles(fi.files); fi.value = ''; });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+// ---------- build the printable scene
 let cache = { key: null, res: null };
 function buildAll() {
-  const key = JSON.stringify([curPose?.name, manual, headQuat, shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
+  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place]), shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
   if (cache.key === key) return cache.res;
-  poser?.apply(curPose, manual, headQuat);
-  const parts = readParts(gltf.scene);
   const rel = +$('r').value || 0.6;
-  const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), faceKey, log }, libs);
-  const mii = r.positions;
-  let mz = Infinity; for (let i = 2; i < mii.length; i += 3) mz = Math.min(mz, mii[i]);
-  const b = makeBase(rawMM(parts), mz); // same footprint as the preview, feet height from the final mesh
-  // per-triangle row id
-  const rowIds = [...r.labels].map(g => r.groups[g].key);
-  const pieces = [[mii, rowIds]];
+  const pieces = [], rawList = []; let mz = Infinity;
+  miis.forEach((m, mi) => {
+    placeMii(m);
+    const parts = readParts(m.root);
+    rawList.push(rawMM(parts));
+    const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), faceKey: faceKeyFor(mi), log }, libs);
+    for (let i = 2; i < r.positions.length; i += 3) mz = Math.min(mz, r.positions[i]);
+    pieces.push([r.positions, [...r.labels].map(g => { const k = r.groups[g].key; return k.includes('@') ? k : `${k}@${mi}`; })]);
+  });
+  const b = makeBase(rawList, mz);
   if (b) { pieces.push([b.base, 'socle']); if (b.text) pieces.push([b.text, 'nom']); }
   let n = 0; for (const [p] of pieces) n += p.length;
   const all = new Float32Array(n), tri = []; let k = 0;
@@ -473,35 +577,32 @@ function buildAll() {
   for (let i = 0; i < all.length; i += 3) { x0 = Math.min(x0, all[i]); x1 = Math.max(x1, all[i]); y0 = Math.min(y0, all[i + 1]); y1 = Math.max(y1, all[i + 1]); z0 = Math.min(z0, all[i + 2]); z1 = Math.max(z1, all[i + 2]); }
   const ox = (x0 + x1) / 2, oy = (y0 + y1) / 2;
   for (let i = 0; i < all.length; i += 3) { all[i] -= ox; all[i + 1] -= oy; all[i + 2] -= z0; }
-  cache = { key, res: { positions: all, rowOf: tri, size: [x1 - x0, y1 - y0, z1 - z0] } };
+  cache = { key, res: { positions: all, rowOf: tri, size: [x1 - x0, y1 - y0, z1 - z0], shift: [ox, oy, z0] } };
   return cache.res;
 }
 const slotsOf = res => { const m = new Map(rows.map(r => [r.id, r.slot])); return Uint8Array.from(res.rowOf, id => m.get(id) || 1); };
-// result view: the printable mesh, coloured by filament
-let resultObj = null;
+// result view: the printable scene coloured by filament, at its place in the preview
 function showResult(on) {
   if (resultObj) { scene.remove(resultObj); resultObj.geometry.dispose(); resultObj = null; }
-  const edit = [gltf?.scene, baseObj, textObj];
+  const edit = [...miis.map(m => m.root), baseObj, textObj];
   if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; return; }
   const res = cache.res, sl = slotsOf(res), nt = res.positions.length / 9;
+  const back = new Float32Array(res.positions.length);
+  for (let i = 0; i < back.length; i += 3) { back[i] = res.positions[i] + res.shift[0]; back[i + 1] = res.positions[i + 1] + res.shift[1]; back[i + 2] = res.positions[i + 2] + res.shift[2]; }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(mmToModel(res.positions), 3));
+  g.setAttribute('position', new THREE.BufferAttribute(mmToModel(back), 3));
   const col = new Float32Array(nt * 9), c = new THREE.Color();
   for (let t = 0; t < nt; t++) { c.setRGB(...slotColor(sl[t]), THREE.SRGBColorSpace); for (let v = 0; v < 3; v++) { col[9 * t + 3 * v] = c.r; col[9 * t + 3 * v + 1] = c.g; col[9 * t + 3 * v + 2] = c.b; } }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-  // place it where the editable model is (preview frame: raw mm centred on the Mii's feet)
   resultObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }));
-  const box = new THREE.Box3().setFromObject(gltf.scene, true), bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position);
-  const ref = baseObj ? new THREE.Box3().setFromObject(baseObj).union(box) : box;
-  resultObj.position.set((ref.min.x + ref.max.x) / 2 - (bb.min.x + bb.max.x) / 2, ref.min.y - bb.min.y, (ref.min.z + ref.max.z) / 2 - (bb.min.z + bb.max.z) / 2);
   scene.add(resultObj);
   for (const o of edit) if (o) o.visible = false;
   $('viewRes').textContent = "Revenir à l'édition";
 }
 async function withBuild(fn) {
-  if (!gltf) return;
+  if (!miis.length) return;
   for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = true;
-  if (!cache.res || cache.key === null) { logEl.textContent = ''; log('Calcul du modèle (quelques secondes)…'); }
+  logEl.textContent = ''; log(`Calcul du modèle (quelques secondes${miis.length > 1 ? ' par Mii' : ''})…`);
   await new Promise(r => setTimeout(r, 40));
   try { const res = buildAll(); logEl.textContent = ''; log(`Modèle prêt : ${res.size.map(v => v.toFixed(0)).join(' × ')} mm, ${(res.positions.length / 9).toLocaleString('fr-FR')} triangles.`); await fn(res); }
   catch (e) { log('Erreur : ' + e.message, true); console.error(e); }
@@ -515,22 +616,22 @@ async function save(name, blob) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return true;
 }
 let last = null;
-const fileBase = () => `${baseName} ${Math.round(+$('h').value)}mm`;
+const fileBase = () => `${miis.map(m => m.name).join(' et ').slice(0, 60)} ${Math.round(+$('h').value)}mm`;
 $('go').addEventListener('click', () => withBuild(async res => {
   last = res; const name = fileBase() + '.stl';
   if (await save(name, new Blob([toSTL(res.positions)], { type: 'model/stl' }))) log('Téléchargé : ' + name);
 }));
 $('go3mf').addEventListener('click', () => withBuild(async res => {
   last = res; const name = fileBase() + '.3mf';
-  const sl = slotsOf(res);
-  const used = [...new Set(sl)].sort((a, b) => a - b);
-  const desc = used.map(n => `Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')} (${rgbToHex(slotColor(n))})`).join(' ; ');
-  const data = build3MF(res.positions, sl, { name: baseName, description: desc }, zipSync, strToU8);
+  const sl = slotsOf(res), used = [...new Set(sl)].sort((a, b) => a - b);
+  const lines = used.map(n => `Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')}`);
+  const data = build3MF(res.positions, sl, { name: miis.map(m => m.name).join(' & '), description: used.map((n, i) => `${lines[i]} (${rgbToHex(slotColor(n))})`).join(' ; ') }, zipSync, strToU8);
   last.threemf = data;
-  if (await save(name, new Blob([data], { type: 'model/3mf' }))) { log('Téléchargé : ' + name); for (const n of used) log(`Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')}`); }
+  if (await save(name, new Blob([data], { type: 'model/3mf' }))) { log('Téléchargé : ' + name); for (const l of lines) log(l); }
 }));
 $('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async () => showResult(true)); });
-window.__mii = { load, get last() { return last; }, get rows() { return rows; }, buildAll, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, set: (k, v) => { manual[k] = v; refresh(); } };
+
+window.__mii = { addFiles, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
 }
 </script>
 </body>
