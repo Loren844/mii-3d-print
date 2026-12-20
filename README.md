@@ -14,13 +14,24 @@ Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en
 - **Textures** du dessus (herbe, pavés, damier, parquet) et **décors** (sapin, ballon, banc, panneau avec texte), chacun avec sa propre couleur.
 
 - **Multicolore** : export **3MF peint** (chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer). Couleurs détectées automatiquement (peau, cheveux, haut, pantalon, traits du visage, socle, nom), regroupées selon le nombre de filaments (1 à 8), modifiables, avec un aperçu du résultat.
+- **Formats d'impression** :
+  - *Figurine entière* (une pièce).
+  - *Pièces séparées* : tête, corps et socle à part, avec un tenon dans le cou et le logement correspondant dans la tête, plus une empreinte des pieds de 1 mm dans le socle pour coller. Chaque pièce est posée à plat et sort comme un objet séparé dans le slicer.
+  - *Porte-clés* : la tête avec un anneau.
+  - *Badge / magnet* : la tête coupée à plat au dos.
+- **Aimants** : logements sous le socle ou au dos du badge, au diamètre et à l'épaisseur de tes aimants (+0,15 mm de jeu).
+- **Traits fins** : alerte si un trait du visage est plus fin que 0,8 mm, et option « Épaissir les traits fins » (+0,2 à +0,6 mm).
+- **Projets** : sauvegarde de toute la scène (Mii, poses, expressions, socle, couleurs) dans un fichier `.json` à rouvrir plus tard.
+- **Déplacement à la souris** : glisse un Mii dans l'aperçu pour le placer.
 
 ## Fichiers
 - `index.html` : l'interface (three.js, earcut et d3-contour chargés depuis jsDelivr).
 - `core.js` : fermeture des pièces, lissage, relief du visage, export STL.
 - `pose.js` : transfert de pose et réglages manuels.
 - `base.js` : socle et texte en relief.
+- `parts.js` : découpe en pièces, porte-clés, badge, aimants (opérations booléennes avec Manifold).
 - `threemf.js` : écriture du 3MF peint (`paint_color` et `slic3rpe:mmu_segmentation`).
 - `poses.json` : rotations des os pour les 30 poses, relatives à la pose en T.
+- `vendor/manifold/` : [Manifold](https://github.com/elalish/manifold) 4.0 (WebAssembly, licence Apache-2.0, voir `vendor/manifold/LICENSE`).
 
 Non affilié à Nintendo. Poses issues des modèles de corps utilisés par Mii Creator.

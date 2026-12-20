@@ -121,14 +121,23 @@ export function buildPrintable(parts, opts, libs) {
   const headFace = faceOnly.length ? makeHead(faceOnly) : headAll;
 
   // ---------- decals -> relief
-  let nFeat = 0;
+  let nFeat = 0; const strokes = [];
   for (const d of decals) {
-    const { W, H: HH, vals, u0, v0, w, h } = decalField(d, opts.darkThreshold ?? 0.62);
+    // size of one texture pixel on the print, to thicken strokes by opts.growMM
+    let uvScale = 0, nS = 0; for (const t of triList(d)) for (let k = 0; k < 3; k++) { const a = t.P[k], b = t.P[(k + 1) % 3], ua = t.U[k], ub = t.U[(k + 1) % 3]; const du = Math.hypot(ua[0] - ub[0], ua[1] - ub[1]); if (du > 1e-6) { uvScale += len(sub(a, b)) / du; nS++; } }
+    const pxMM = nS ? uvScale / nS * S / d.image.w : 0.06;
+    const growPx = opts.growMM ? Math.max(0, Math.round(opts.growMM / 2 / pxMM)) : 0;
+    const { W, H: HH, vals, u0, v0, w, h } = decalField(d, opts.darkThreshold ?? 0.62, growPx);
     const polys = contours().size([W, HH]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
     const dTris = triList(d);
     const headTris = /noseline/i.test(d.name || '') ? headFace : headAll;
-    for (const poly of polys) {
-      const rings = unpinch(jitter(poly.map(r => cleanRing(spaceRing(smoothRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]), 2), 0.6 / w))).filter(r => r.length >= 3), 0.02 / w));
+    // clean every stroke, then jitter and unpinch them all together: two strokes touching at a
+    // pixel corner would otherwise share a wall edge (non-manifold once welded)
+    const cleaned = polys.map(poly => poly.map(r => cleanRing(spaceRing(smoothRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]), 2), 0.6 / w))).filter(r => r.length >= 3));
+    const fixed = unpinch(jitter(cleaned.flat(), 0.02 / w));
+    let fi = 0;
+    for (const c of cleaned) {
+      const rings = fixed.slice(fi, fi + c.length); fi += c.length;
       if (!rings.length) continue;
       if (Math.abs(ringArea(rings[0])) * w * h < 6) continue; // speck
       const flat = [], holes = [];
@@ -148,18 +157,21 @@ export function buildPrintable(parts, opts, libs) {
         if (!r) break; ({ uvs, T, L } = r);
       }
       if (L.some(x => !x)) T = T.filter(t => t.every(i => L[i]));
+      T = noBowtie(T);
       if (!T.length) continue;
       const top = L.map(x => x && add(x.p, mul(x.n, relief)));
       // skip features too small to print (and that would only leave slivers in the mesh)
       let aSum = 0; for (const t of T) aSum += len(cross(sub(top[t[1]], top[t[0]]), sub(top[t[2]], top[t[0]]))) / 2;
       if (aSum * S * S < (opts.minFeatureMM2 ?? 0.25)) continue;
+      { let per = 0; const ec = new Map(); for (const t of T) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a; ec.set(key, (ec.get(key) || 0) + 1); }
+        for (const [key, n] of ec) if (n === 1) { const [a, b] = key.split(',').map(Number); per += len(sub(top[a], top[b])); }
+        const wmm = per ? 2 * aSum / per * S : 0; strokes.push(wmm); }
       const bot = L.map(x => x && sub(x.p, mul(x.n, depth)));
-      // orient each triangle so its top faces outward
-      T = T.map(t => {
-        const nn = cross(sub(top[t[1]], top[t[0]]), sub(top[t[2]], top[t[0]]));
-        const avg = add(add(L[t[0]].n, L[t[1]].n), L[t[2]].n);
-        return dot(nn, avg) >= 0 ? t : [t[0], t[2], t[1]];
-      });
+      // orient the whole feature at once (majority vote) so its top faces outward; flipping triangles
+      // one by one would leave a few folded ones with the opposite winding
+      let vote = 0;
+      for (const t of T) { const nn = cross(sub(top[t[1]], top[t[0]]), sub(top[t[2]], top[t[0]])); vote += dot(nn, add(add(L[t[0]].n, L[t[1]].n), L[t[2]].n)); }
+      if (vote < 0) T = T.map(t => [t[0], t[2], t[1]]);
       for (const t of T) { pushTri(top[t[0]], top[t[1]], top[t[2]]); pushTri(bot[t[0]], bot[t[2]], bot[t[1]]); }
       // side walls on boundary edges
       const ec = new Map();
@@ -186,7 +198,7 @@ export function buildPrintable(parts, opts, libs) {
   }
   const off = opts.center === false ? [0, 0, 0] : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]];
   for (let i = 0; i < n; i += 3) { res[i] -= off[0]; res[i + 1] -= off[1]; res[i + 2] -= off[2]; }
-  return { positions: res, labels: new Uint16Array(labels), groups, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
+  return { positions: res, labels: new Uint16Array(labels), groups, strokes, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
 }
 
 export function toSTL(positions) {
@@ -212,6 +224,21 @@ export function toSTL(positions) {
 function jitter(rings, amp) {
   let k = 0;
   return rings.map(r => r.map(([x, y]) => { k++; const a = Math.sin(k * 12.9898) * 43758.5453, b = Math.sin(k * 78.233) * 12543.1234; return [x + (a - Math.floor(a) - 0.5) * amp, y + (b - Math.floor(b) - 0.5) * amp]; }));
+}
+
+// a vertex where two fans of a feature touch (more than 2 boundary edges) would get one wall edge
+// used by 4 triangles: drop the triangles around it until every boundary vertex is ordinary
+function noBowtie(T) {
+  for (let pass = 0; pass < 20; pass++) {
+    const ec = new Map();
+    for (const t of T) for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a; ec.set(key, (ec.get(key) || 0) + 1); }
+    const bdeg = new Map();
+    for (const [key, n] of ec) if (n === 1) for (const v of key.split(',')) bdeg.set(v, (bdeg.get(v) || 0) + 1);
+    const bad = new Set(); for (const [v, n] of bdeg) if (n > 2) bad.add(+v);
+    if (!bad.size) return T;
+    T = T.filter(t => !t.some(i => bad.has(i)));
+  }
+  return T;
 }
 
 function unpinch(rings, eps = 1e-6) {
@@ -296,12 +323,20 @@ export function faceFeatureColors(parts, libs, thr = 0.62) {
 
 // Relief field of a decal: opaque AND dark pixels (white of the eyes, teeth stay flat).
 // The texture is laid out over every UV tile the mesh uses, honouring repeat / mirrored repeat.
-function decalField(d, thr) {
+function decalField(d, thr, grow = 0) {
   const { w, h, data } = d.image;
   const base = new Float64Array(w * h);
   for (let i = 0; i < w * h; i++) {
     const a = data[4 * i + 3], lum = (0.299 * data[4 * i] + 0.587 * data[4 * i + 1] + 0.114 * data[4 * i + 2]) / 255;
     base[i] = Math.min(a, 255 * Math.min(1, Math.max(0, (thr + 0.08 - lum) / 0.16)));
+  }
+  if (grow > 0) { // thicken thin strokes: max filter of radius `grow` pixels
+    const src = base.slice(), r = grow;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let m = src[y * w + x];
+      for (let dy = -r; dy <= r; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -r; dx <= r; dx++) { const xx = x + dx; if (xx < 0 || xx >= w || dx * dx + dy * dy > r * r) continue; const v = src[yy * w + xx]; if (v > m) m = v; } }
+      base[y * w + x] = m;
+    }
   }
   let mu = [Infinity, Infinity], Mu = [-Infinity, -Infinity];
   for (let i = 0; i < d.uv.length; i += 2) for (let k = 0; k < 2; k++) { mu[k] = Math.min(mu[k], d.uv[i + k]); Mu[k] = Math.max(Mu[k], d.uv[i + k]); }

@@ -87,8 +87,13 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 <div class="panel">
   <div id="drop" tabindex="0" role="button" aria-label="Choisir des fichiers .glb"><b>Dépose un ou plusieurs .glb</b><span>exportés depuis Mii Creator, ou clique pour les choisir</span></div>
   <input id="file" type="file" accept=".glb,model/gltf-binary" multiple hidden>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <button class="btn" id="saveProj" disabled>Sauvegarder le projet</button>
+    <button class="btn" id="openProj">Ouvrir un projet</button>
+  </div>
+  <input id="projFile" type="file" accept=".json,application/json" hidden>
   <div id="miisBox" hidden>
-    <h3 style="margin:0 0 6px">Tes Mii (clique pour régler sa pose)</h3>
+    <h3 style="margin:0 0 6px">Tes Mii (clique pour régler sa pose, ou fais-le glisser dans l'aperçu)</h3>
     <div id="miis"></div>
   </div>
 
@@ -153,12 +158,21 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
     </div>
   </details>
 
-  <details id="secPrint" aria-disabled="true">
+  <details id="secPrint" open aria-disabled="true">
     <summary>Impression</summary>
     <div class="box">
       <label class="row">Hauteur du plus grand Mii debout (mm)<input id="h" type="number" min="30" max="400" step="5" value="100"><small>Taille de référence, sans le socle. Les poses ne changent pas l'échelle, et les Mii gardent leurs tailles relatives.</small></label>
       <label class="row">Lissage<select id="s"><option value="0">Aucun (original)</option><option value="1">Léger</option><option value="2">Moyen</option><option value="3" selected>Fort</option></select></label>
       <label class="row">Relief du visage (mm)<input id="r" type="number" min="0.2" max="3" step="0.1" value="0.6"></label>
+      <label class="row">Épaissir les traits fins<select id="grow"><option value="0">Non</option><option value="0.2">+0,2 mm</option><option value="0.4">+0,4 mm</option><option value="0.6">+0,6 mm</option></select><small>Élargit les traits du visage (contours, sourcils, lunettes) pour qu'ils sortent bien avec ta buse.</small></label>
+      <h3>Format</h3>
+      <label class="row">Ce que tu imprimes<select id="fmt"><option value="whole">Figurine en une pièce</option><option value="pieces">En pièces : tête, corps, socle</option><option value="keychain">Porte-clés (tête + anneau)</option><option value="badge">Badge (tête, dos plat)</option></select><small id="fmtHelp">Tout s'imprime d'un bloc.</small></label>
+      <label class="row" style="grid-template-columns:auto minmax(0,1fr)"><input id="mag" type="checkbox" style="width:22px;height:22px"> Logements pour aimants<small>Sous le socle (un par Mii) ou au dos du badge.</small></label>
+      <div id="magBox" hidden style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label class="row" style="grid-template-columns:minmax(0,1fr) 70px">Diamètre (mm)<input id="magD" type="number" min="3" max="20" step="0.5" value="6"></label>
+        <label class="row" style="grid-template-columns:minmax(0,1fr) 70px">Épaisseur (mm)<input id="magH" type="number" min="1" max="6" step="0.5" value="2"></label>
+      </div>
+      <ul id="warn" style="margin:0;padding-left:18px;font-size:14px;color:#b4560a"></ul>
     </div>
   </details>
 
@@ -207,6 +221,7 @@ import { buildPrintable, toSTL, faceFeatureColors, cleanSoup } from './core.js';
 import { build3MF } from './threemf.js';
 import { makePoser } from './pose.js';
 import { buildBase, buildPodium, podiumHeights, footprintOf } from './base.js';
+import { loadManifold, separatePieces, keychain, badge, magnetHoles, toManifold, toSoup, recolor } from './parts.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -214,7 +229,8 @@ const logEl = $('log');
 const log = (t, err) => { const li = document.createElement('li'); li.textContent = t; if (err) li.className = 'err'; logEl.append(li); };
 const FONT = '"M PLUS Rounded 1c", "Arial Rounded MT Bold", system-ui, sans-serif';
 const libs = { earcut, contours };
-const SINK = 0.6;
+let SINK = 0.6;
+const fmt = () => $('fmt').value;
 let POSES = null, S = 1, shape = 'round';
 // one entry per Mii: { name, gltf, root, poser, pose, manual, headQuat, place:{x,y,rot}, faceClusters, thumbs }
 const miis = []; let active = -1;
@@ -347,6 +363,7 @@ function makeBase(mmList, minZ) {
 // ---------- live preview
 function refresh() {
   if (!miis.length) return;
+  SINK = fmt() === 'pieces' ? 1.5 : 0.6;
   setLifts(); for (const m of miis) placeMii(m);
   const list = allMM();
   for (const o of baseObjs) { scene.remove(o); o.geometry.dispose(); }
@@ -363,8 +380,8 @@ function refresh() {
   const st = $('stats'); st.style.display = 'block';
   st.textContent = `${(x1 - x0).toFixed(0)} × ${(y1 - y0).toFixed(0)} × ${(z1 - z0).toFixed(0)} mm`;
 }
-function frame() {
-  const box = new THREE.Box3(); for (const m of miis) box.expandByObject(m.root, true); for (const o of baseObjs) box.expandByObject(o);
+function frame(only) {
+  const box = new THREE.Box3(); if (only) box.expandByObject(only); else { for (const m of miis) box.expandByObject(m.root, true); for (const o of baseObjs) box.expandByObject(o); }
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
   const k = Math.max(s.y, s.x * 0.8);
   ctl.target.copy(c); cam.near = k / 100; cam.far = k * 50; cam.updateProjectionMatrix();
@@ -663,6 +680,10 @@ function updateBaseUI() {
   $('tplace').disabled = style === 'trophee' || style === 'podium';
 }
 for (const id of ['tex', 'tplace', 'signText']) $(id).addEventListener('input', () => soon());
+const FMT_HELP = { whole: "Tout s'imprime d'un bloc.", pieces: 'Tête, corps et socle séparés : moins de supports, impression plus propre. Le cou porte un tenon, la tête son logement, et le socle a l’empreinte des pieds.', keychain: 'La tête seule, avec un anneau pour la chaîne. Règle la taille avec « Hauteur » (la tête fait environ 45 % de la hauteur du Mii).', badge: 'La tête coupée à plat derrière, à poser à plat sur le plateau. Coche les aimants pour un badge de frigo.' };
+function updateFmtUI() { $('fmtHelp').textContent = FMT_HELP[fmt()]; $('magBox').hidden = !$('mag').checked; $('magBox').style.display = $('mag').checked ? 'grid' : 'none'; }
+for (const id of ['fmt', 'mag', 'magD', 'magH', 'grow']) $(id).addEventListener('input', () => { updateFmtUI(); if (resultObj) showResult(false); if (id === 'fmt') soon(); });
+updateFmtUI();
 for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); soon(); });
 
 // ---------- load one or more files
@@ -673,11 +694,12 @@ async function addFiles(files) {
   for (const file of files) {
     logEl.textContent = ''; log('Lecture de ' + file.name + '…');
     let gltf;
-    try { gltf = await new GLTFLoader().parseAsync(await file.arrayBuffer(), ''); }
+    let bytes;
+    try { bytes = await file.arrayBuffer(); gltf = await new GLTFLoader().parseAsync(bytes.slice(0), ''); }
     catch (e) { log(`Impossible de lire ${file.name}. Il faut un .glb exporté depuis Mii Creator.`, true); console.error(e); continue; }
     const name = file.name.replace(/\.[^.]+$/, '').replace(/_all_body.*$/, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').slice(0, 30) || 'Mii';
     const root = gltf.scene; scene.add(root);
-    const m = { name: name.charAt(0).toUpperCase() + name.slice(1), root, poser: makePoser(THREE, root), pose: null, manual: {}, headQuat: null, place: { x: 0, y: 0, rot: 0 }, faceClusters: [], thumbs: [], code: '', expr: null, origMap: null };
+    const m = { fileName: file.name, bytes, name: name.charAt(0).toUpperCase() + name.slice(1), root, poser: makePoser(THREE, root), pose: null, manual: {}, headQuat: null, place: { x: 0, y: 0, rot: 0 }, faceClusters: [], thumbs: [], code: '', expr: null, origMap: null };
     if (m.poser) thumbs(m);
     miis.push(m);
   }
@@ -689,7 +711,7 @@ async function addFiles(files) {
   setupColors(); paintPreview();
   select(miis.length - 1); frame(); refresh();
   logEl.textContent = ''; log(miis.length > 1 ? `${miis.length} Mii dans la scène. Clique sur un nom pour régler sa pose et sa place.` : 'Prêt. Choisis une pose, un socle et tes couleurs, puis télécharge le 3MF ou le STL.');
-  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
+  for (const id of ['go', 'go3mf', 'viewRes', 'saveProj']) $(id).disabled = false;
 }
 const drop = $('drop'), fi = $('file');
 drop.addEventListener('click', () => fi.click());
@@ -699,61 +721,221 @@ drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add(
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
 
+
+// ---------- projects: everything in one .json (the .glb files included)
+const UI_IDS = ['h', 's', 'r', 'grow', 'fmt', 'mag', 'magD', 'magH', 'name', 'textH', 'baseT', 'margin', 'tex', 'tplace', 'signText', 'nfil', ...DECORS.map(([k]) => 'd_' + k)];
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+const poseRef = p => { if (!p) return null; for (const set of ['wiiu', 'miitomo']) { const i = POSES[set].indexOf(p); if (i >= 0) return { set, i }; } return null; };
+$('saveProj').addEventListener('click', async () => {
+  if (!miis.length) return;
+  const proj = { app: 'mii-3d-print', v: 1,
+    miis: miis.map(m => ({ name: m.name, file: m.fileName, glb: b64(m.bytes), pose: poseRef(m.pose), manual: m.manual, headQuat: m.headQuat, place: m.place, code: m.code, expr: m.expr })),
+    ui: Object.fromEntries(UI_IDS.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value])), shape, style,
+    colors: rows.map(r => [r.id, r.color, r.slot]) };
+  const name = `${miis.map(m => m.name).join(' et ').slice(0, 60)} projet.json`;
+  if (await save(name, new Blob([JSON.stringify(proj)], { type: 'application/json' }))) log('Projet enregistré : ' + name);
+});
+$('openProj').addEventListener('click', () => $('projFile').click());
+$('projFile').addEventListener('change', async () => {
+  const f = $('projFile').files[0]; $('projFile').value = ''; if (!f) return;
+  let proj; try { proj = JSON.parse(await f.text()); if (proj.app !== 'mii-3d-print') throw 0; } catch (e) { log("Ce fichier n'est pas un projet de ce site.", true); return; }
+  for (const m of miis) scene.remove(m.root); miis.length = 0; active = -1; rows = []; miiRows = [];
+  for (const [id, v] of Object.entries(proj.ui || {})) if ($(id)) { if ($(id).type === 'checkbox') $(id).checked = v; else $(id).value = v; }
+  shape = proj.shape || 'round'; style = proj.style || 'simple';
+  document.querySelectorAll('#shapeBtns button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.s === shape)));
+  document.querySelectorAll('#styleBtns button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.st === style)));
+  updateBaseUI(); updateFmtUI();
+  await addFiles(proj.miis.map(q => new File([unb64(q.glb)], q.file || (q.name + '.glb'))));
+  if (!POSES) POSES = await (await fetch('./poses.json')).json();
+  proj.miis.forEach((q, i) => { const m = miis[i]; if (!m) return; m.name = q.name; m.pose = q.pose ? POSES[q.pose.set][q.pose.i] : null; m.manual = q.manual || {}; m.headQuat = q.headQuat; m.place = q.place || m.place; m.code = q.code || ''; });
+  for (let i = 0; i < proj.miis.length; i++) if (miis[i] && proj.miis[i].expr != null && miis[i].code) await setExpression(miis[i], proj.miis[i].expr);
+  $('name').value = proj.ui?.name ?? $('name').value;
+  setupColors();
+  const saved = new Map((proj.colors || []).map(([id, c, sl]) => [id, { c, sl }]));
+  for (const r of rows) if (saved.has(r.id)) { r.color = saved.get(r.id).c; r.slot = Math.min(saved.get(r.id).sl, +$('nfil').value); }
+  drawColors(); paintPreview(); select(0); refresh(); frame();
+  logEl.textContent = ''; log('Projet ouvert : ' + f.name);
+});
+
+// ---------- drag a Mii in the preview to move it
+{
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  let drag = null;
+  const hitAt = e => { const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, cam); };
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || resultObj || !miis.length) return;
+    hitAt(e);
+    const hits = ray.intersectObjects(miis.map(m => m.root), true);
+    if (!hits.length) return;
+    let o = hits[0].object; while (o && !miis.some(m => m.root === o)) o = o.parent;
+    const i = miis.findIndex(m => m.root === o); if (i < 0) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (i !== active) select(i);
+    const p = ray.ray.intersectPlane(floor, new THREE.Vector3()); if (!p) return;
+    drag = { m: miis[i], p0: p.clone(), place0: { ...miis[i].place } };
+    ctl.enabled = false; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing';
+  }, { capture: true });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    hitAt(e); const p = ray.ray.intersectPlane(floor, new THREE.Vector3()); if (!p) return;
+    drag.m.place.x = Math.round(drag.place0.x + (p.x - drag.p0.x) * S);
+    drag.m.place.y = Math.round(drag.place0.y - (p.z - drag.p0.z) * S);
+    if (drag.m === cur()) syncSliders();
+    soon();
+  });
+  const end = e => { if (!drag) return; drag = null; ctl.enabled = true; canvas.style.cursor = ''; try { canvas.releasePointerCapture(e.pointerId); } catch (x) {} };
+  canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+}
+
 // ---------- build the printable scene
 let cache = { key: null, res: null };
 function buildAll() {
-  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place, m.expr, m.code]), baseOptions(), $('h').value, $('s').value, $('r').value]);
+  SINK = fmt() === 'pieces' ? 1.5 : 0.6;
+  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place, m.expr, m.code]), baseOptions(), $('h').value, $('s').value, $('r').value, $('grow').value, SINK]);
   if (cache.key === key) return cache.res;
   const rel = +$('r').value || 0.6;
-  const pieces = [], rawList = []; let mz = Infinity;
+  const pieces = [], rawList = [], perMii = [], strokes = []; let mz = Infinity;
   setLifts();
   miis.forEach((m, mi) => {
     placeMii(m);
     const parts = readParts(m.root);
     rawList.push(rawMM(parts));
-    const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), faceKey: faceKeyFor(mi), log }, libs);
-    for (let i = 2; i < r.positions.length; i += 3) mz = Math.min(mz, r.positions[i]);
+    const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), growMM: +$('grow').value, faceKey: faceKeyFor(mi), log }, libs);
+    strokes.push(...r.strokes);
+    let mmz = Infinity; for (let i = 2; i < r.positions.length; i += 3) mmz = Math.min(mmz, r.positions[i]);
+    mz = Math.min(mz, mmz);
     const cl = cleanSoup(r.positions), ids = [];
     for (let t = 0; t < r.labels.length; t++) if (cl.keep[t]) { const k = r.groups[r.labels[t]].key; ids.push(k.includes('@') ? k : `${k}@${mi}`); }
     pieces.push([cl.positions, ids]);
+    // head / body split for the export modes, and the neck (head bone) for the peg
+    const head = { pos: [], ids: [] }, body = { pos: [], ids: [] };
+    for (let t = 0; t < ids.length; t++) { const tg = /^(haut|pantalon)@/.test(ids[t]) ? body : head; for (let q = 0; q < 9; q++) tg.pos.push(cl.positions[9 * t + q]); tg.ids.push(ids[t]); }
+    head.pos = new Float32Array(head.pos); body.pos = new Float32Array(body.pos);
+    let hb = null; m.root.traverse(o => { if (o.isBone && o.name === 'head') hb = o; });
+    const v = hb ? hb.getWorldPosition(new THREE.Vector3()) : null;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < head.pos.length; i += 3) for (let q = 0; q < 3; q++) { lo[q] = Math.min(lo[q], head.pos[i + q]); hi[q] = Math.max(hi[q], head.pos[i + q]); }
+    const headC = lo.map((x, q) => (x + hi[q]) / 2);
+    const neck = v ? [v.x * S, -v.z * S, v.y * S] : [headC[0], headC[1], lo[2]];
+    const fp = footprintOf(rawList[mi]);
+    perMii.push({ head, body, neck, headC, minZ: mmz, foot: [(fp.x0 + fp.x1) / 2, (fp.y0 + fp.y1) / 2] });
   });
   const b = makeBase(rawList, mz);
-  if (b) for (const p of b.pieces) pieces.push([p.positions, p.group]);
+  const basePieces = [];
+  if (b) for (const p of b.pieces) { pieces.push([p.positions, p.group]); basePieces.push(p); }
   let n = 0; for (const [p] of pieces) n += p.length;
   const all = new Float32Array(n), tri = []; let k = 0;
   for (const [p, ids] of pieces) { all.set(p, k); k += p.length; for (let t = 0; t < p.length / 9; t++) tri.push(typeof ids === 'string' ? ids : ids[t]); }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < all.length; i += 3) { x0 = Math.min(x0, all[i]); x1 = Math.max(x1, all[i]); y0 = Math.min(y0, all[i + 1]); y1 = Math.max(y1, all[i + 1]); z0 = Math.min(z0, all[i + 2]); z1 = Math.max(z1, all[i + 2]); }
   const ox = (x0 + x1) / 2, oy = (y0 + y1) / 2;
+  const raw = all.slice();
   for (let i = 0; i < all.length; i += 3) { all[i] -= ox; all[i + 1] -= oy; all[i + 2] -= z0; }
-  cache = { key, res: { positions: all, rowOf: tri, size: [x1 - x0, y1 - y0, z1 - z0], shift: [ox, oy, z0] } };
+  let baseBottom = Infinity; for (const p of basePieces) for (let i = 2; i < p.positions.length; i += 3) baseBottom = Math.min(baseBottom, p.positions[i]);
+  cache = { key, res: { positions: all, rowOf: tri, size: [x1 - x0, y1 - y0, z1 - z0], shift: [ox, oy, z0], raw, perMii, basePieces, baseBottom, strokes } };
   return cache.res;
+}
+// the objects to print, for the chosen format: [{ name, pos, ids }]
+const MANIFOLD_URL = new URL('./vendor/manifold/', location.href).href;
+async function exportObjects(res) {
+  const mode = fmt(), mag = $('mag').checked ? { d: +$('magD').value || 6, h: +$('magH').value || 2 } : null;
+  const key = mode + JSON.stringify(mag);
+  if (res.exp && res.exp.key === key) return res.exp.objs;
+  let objs;
+  const H = +$('h').value || 100;
+  if (mode === 'whole' && !(mag && res.basePieces.length)) objs = [{ name: miis.map(m => m.name).join(' & '), pos: res.positions, ids: res.rowOf, ready: true }];
+  else {
+    log('Découpe et assemblage des pièces…');
+    await new Promise(r => setTimeout(r, 30));
+    await loadManifold(MANIFOLD_URL);
+    const magnets = mag && res.basePieces.length ? { ...mag, z0: res.baseBottom, at: res.perMii.map(p => p.foot) } : null;
+    if (mode === 'whole') {
+      // magnets only: drill the socle, keep the rest as it is
+      const socle = res.basePieces.filter(p => p.group === 'socle'), rest = [];
+      const ids = [], parts = [];
+      let k = 0; for (const p of res.basePieces) if (p.group !== 'socle') rest.push(p);
+      const sp = concatF(socle.map(p => p.positions));
+      const drilled = toSoup(magnetHoles(toManifold(sp).solid, magnets));
+      // everything else (Miis, base decorations) unchanged
+      const others = []; const oid = [];
+      res.perMii.forEach(p => { others.push(p.head.pos, p.body.pos); for (const x of p.head.ids) oid.push(x); for (const x of p.body.ids) oid.push(x); });
+      for (const p of rest) { others.push(p.positions); for (let t = 0; t < p.positions.length / 9; t++) oid.push(p.group); }
+      const pos = concatF([...others, drilled]); const allIds = oid; for (let t = 0; t < drilled.length / 9; t++) allIds.push('socle');
+      objs = [{ name: miis.map(m => m.name).join(' & '), pos: centre(pos), ids: allIds }];
+    } else if (mode === 'pieces') {
+      const pcs = [];
+      res.perMii.forEach((p, mi) => { pcs.push({ ...p.head, kind: 'head', mii: mi }, { ...p.body, kind: 'body', mii: mi }); });
+      for (const p of res.basePieces) pcs.push({ pos: p.positions, ids: new Array(p.positions.length / 9).fill(p.group), kind: 'base' });
+      const r = Math.min(4, Math.max(1.5, 0.022 * H));
+      objs = separatePieces(pcs, { necks: res.perMii.map(p => ({ neck: p.neck, headC: p.headC, r })), names: miis.map(m => m.name), floors: res.perMii.map(p => res.basePieces.length ? p.minZ + SINK - 1.0 : p.minZ + 0.4), magnets });
+    } else if (mode === 'keychain') objs = res.perMii.flatMap((p, mi) => keychain(p.head, { name: miis[mi].name, ring: Math.max(3.5, H * 0.04), tube: Math.max(1.2, H * 0.012) }));
+    else objs = res.perMii.flatMap((p, mi) => badge(p.head, { name: miis[mi].name, magnet: mag }));
+    if (mode === 'keychain' || mode === 'badge') { // several heads: side by side
+      let x = 0; for (const o of objs) { let a = Infinity, b2 = -Infinity; for (let i = 0; i < o.pos.length; i += 3) { a = Math.min(a, o.pos[i]); b2 = Math.max(b2, o.pos[i]); } for (let i = 0; i < o.pos.length; i += 3) o.pos[i] += x - a; x += b2 - a + 8; }
+    }
+    logEl.lastChild?.remove();
+  }
+  res.exp = { key, objs };
+  return objs;
+}
+const concatF = list => { let n = 0; for (const a of list) n += a.length; const o = new Float32Array(n); let k = 0; for (const a of list) { o.set(a, k); k += a.length; } return o; };
+function centre(pos) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity;
+  for (let i = 0; i < pos.length; i += 3) { x0 = Math.min(x0, pos[i]); x1 = Math.max(x1, pos[i]); y0 = Math.min(y0, pos[i + 1]); y1 = Math.max(y1, pos[i + 1]); z0 = Math.min(z0, pos[i + 2]); }
+  for (let i = 0; i < pos.length; i += 3) { pos[i] -= (x0 + x1) / 2; pos[i + 1] -= (y0 + y1) / 2; pos[i + 2] -= z0; }
+  return pos;
+}
+// warnings about what may print badly at this size
+function warnings(res) {
+  const w = [], H = +$('h').value || 100, nozzle = 0.4;
+  const arm = 0.043 * H;
+  if (arm < 3) w.push(`Bras d'environ ${arm.toFixed(1)} mm de diamètre : fragiles. Imprime plus grand (80 mm ou plus) ou manipule avec soin.`);
+  const thin = res.strokes.filter(x => x > 0 && x < 2 * nozzle);
+  if (thin.length) w.push(`${thin.length} trait${thin.length > 1 ? 's' : ''} du visage font moins de ${(2 * nozzle).toFixed(1)} mm (le plus fin : ${Math.min(...thin).toFixed(2)} mm). Avec une buse de 0,4 mm, choisis « Épaissir les traits fins » ou imprime plus grand.`);
+  if ($('tex').value === 'herbe') w.push("Brins d'herbe d'environ 1 mm : bien avec une buse de 0,4 mm, trop fins avec 0,6 mm.");
+  if (fmt() === 'pieces') w.push(`Tenon du cou : ${(2 * Math.min(4, Math.max(1.5, 0.022 * H))).toFixed(1)} mm de diamètre, logement 0,4 mm plus large. Une goutte de colle suffit.`);
+  if ($('mag').checked) w.push(`Logements de ${(+$('magD').value + 0.3).toFixed(1)} mm × ${(+$('magH').value + 0.3).toFixed(1)} mm pour des aimants de ${$('magD').value} × ${$('magH').value} mm.`);
+  const host = $('warn'); host.textContent = '';
+  for (const t of w) { const li = document.createElement('li'); li.textContent = t; host.append(li); }
 }
 const slotsOf = res => { const m = new Map(rows.map(r => [r.id, r.slot])); return Uint8Array.from(res.rowOf, id => m.get(id) || 1); };
 // result view: the printable scene coloured by filament, at its place in the preview
-function showResult(on) {
+function showResult(on, objs) {
   if (resultObj) { scene.remove(resultObj); resultObj.geometry.dispose(); resultObj = null; }
   const edit = [...miis.map(m => m.root), ...baseObjs];
-  if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; return; }
-  const res = cache.res, sl = slotsOf(res), nt = res.positions.length / 9;
-  const back = new Float32Array(res.positions.length);
-  for (let i = 0; i < back.length; i += 3) { back[i] = res.positions[i] + res.shift[0]; back[i + 1] = res.positions[i + 1] + res.shift[1]; back[i + 2] = res.positions[i + 2] + res.shift[2]; }
+  if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; if (showResult.framed) { showResult.framed = false; frame(); refresh(); } return; }
+  const res = cache.res;
+  objs = objs || res.exp?.objs || [{ pos: res.positions, ids: res.rowOf }];
+  const pos = concatF(objs.map(o => o.pos)), ids = objs.flatMap(o => o.ids);
+  const m = new Map(rows.map(r => [r.id, r.slot])), nt = pos.length / 9;
+  // whole figurine: back at its place in the scene; other formats: laid out around the scene centre
+  const sh = fmt() === 'whole' ? res.shift : [0, 0, res.shift[2]];
+  const back = new Float32Array(pos.length);
+  for (let i = 0; i < back.length; i += 3) { back[i] = pos[i] + sh[0]; back[i + 1] = pos[i + 1] + sh[1]; back[i + 2] = pos[i + 2] + sh[2]; }
+  if (fmt() !== 'whole') { let a = Infinity, b2 = -Infinity; for (let i = 0; i < back.length; i += 3) { a = Math.min(a, back[i]); b2 = Math.max(b2, back[i]); } for (let i = 0; i < back.length; i += 3) back[i] += res.shift[0] - (a + b2) / 2; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(mmToModel(back), 3));
   const col = new Float32Array(nt * 9), c = new THREE.Color();
-  for (let t = 0; t < nt; t++) { c.setRGB(...slotColor(sl[t]), THREE.SRGBColorSpace); for (let v = 0; v < 3; v++) { col[9 * t + 3 * v] = c.r; col[9 * t + 3 * v + 1] = c.g; col[9 * t + 3 * v + 2] = c.b; } }
+  for (let t = 0; t < nt; t++) { c.setRGB(...slotColor(m.get(ids[t]) || 1), THREE.SRGBColorSpace); for (let v = 0; v < 3; v++) { col[9 * t + 3 * v] = c.r; col[9 * t + 3 * v + 1] = c.g; col[9 * t + 3 * v + 2] = c.b; } }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
   resultObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }));
   scene.add(resultObj);
   for (const o of edit) if (o) o.visible = false;
   $('viewRes').textContent = "Revenir à l'édition";
+  if (fmt() !== 'whole' && objs.length > 1) {
+    // pieces are laid out side by side: frame them all and give the size of each piece
+    frame(resultObj); showResult.framed = true;
+    const dims = objs.map(o => { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < o.pos.length; i++) { const k = i % 3; if (o.pos[i] < lo[k]) lo[k] = o.pos[i]; if (o.pos[i] > hi[k]) hi[k] = o.pos[i]; } return hi.map((v, k) => (v - lo[k]).toFixed(0)).join(' × '); });
+    $('stats').textContent = `${objs.length} pièces · ` + objs.map((o, i) => `${o.name || 'pièce ' + (i + 1)} : ${dims[i]} mm`).join(' · ');
+  }
 }
 async function withBuild(fn) {
   if (!miis.length) return;
   for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = true;
   logEl.textContent = ''; log(`Calcul du modèle (quelques secondes${miis.length > 1 ? ' par Mii' : ''})…`);
   await new Promise(r => setTimeout(r, 40));
-  try { const res = buildAll(); logEl.textContent = ''; log(`Modèle prêt : ${res.size.map(v => v.toFixed(0)).join(' × ')} mm, ${(res.positions.length / 9).toLocaleString('fr-FR')} triangles.`); await fn(res); }
+  try { const res = buildAll(); logEl.textContent = ''; log(`Modèle prêt : ${res.size.map(v => v.toFixed(0)).join(' × ')} mm, ${(res.positions.length / 9).toLocaleString('fr-FR')} triangles.`); warnings(res); const objs = await exportObjects(res); await fn(res, objs); }
   catch (e) { log('Erreur : ' + e.message, true); console.error(e); }
   for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
 }
@@ -766,21 +948,24 @@ async function save(name, blob) {
 }
 let last = null;
 const fileBase = () => `${miis.map(m => m.name).join(' et ').slice(0, 60)} ${Math.round(+$('h').value)}mm`;
-$('go').addEventListener('click', () => withBuild(async res => {
-  last = res; const name = fileBase() + '.stl';
-  if (await save(name, new Blob([toSTL(res.positions)], { type: 'model/stl' }))) log('Téléchargé : ' + name);
+const fmtSuffix = () => ({ whole: '', pieces: ' en pieces', keychain: ' porte-cles', badge: ' badge' })[fmt()];
+$('go').addEventListener('click', () => withBuild(async (res, objs) => {
+  last = res; const name = fileBase() + fmtSuffix() + '.stl';
+  if (await save(name, new Blob([toSTL(concatF(objs.map(o => o.pos)))], { type: 'model/stl' }))) log('Téléchargé : ' + name + (objs.length > 1 ? ` (${objs.length} pièces côte à côte)` : ''));
 }));
-$('go3mf').addEventListener('click', () => withBuild(async res => {
-  last = res; const name = fileBase() + '.3mf';
-  const sl = slotsOf(res), used = [...new Set(sl)].sort((a, b) => a - b);
+$('go3mf').addEventListener('click', () => withBuild(async (res, objs) => {
+  last = res; const name = fileBase() + fmtSuffix() + '.3mf';
+  const m = new Map(rows.map(r => [r.id, r.slot]));
+  const list = objs.map(o => ({ name: o.name, positions: o.pos, filament: Uint8Array.from(o.ids, id => m.get(id) || 1) }));
+  const used = [...new Set(list.flatMap(o => [...new Set(o.filament)]))].sort((a, b) => a - b);
   const lines = used.map(n => `Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')}`);
-  const data = build3MF(res.positions, sl, { name: miis.map(m => m.name).join(' & '), description: used.map((n, i) => `${lines[i]} (${rgbToHex(slotColor(n))})`).join(' ; ') }, zipSync, strToU8);
+  const data = build3MF(list, null, { name: miis.map(m => m.name).join(' & '), description: used.map((n, i) => `${lines[i]} (${rgbToHex(slotColor(n))})`).join(' ; ') }, zipSync, strToU8);
   last.threemf = data;
   if (await save(name, new Blob([data], { type: 'model/3mf' }))) { log('Téléchargé : ' + name); for (const l of lines) log(l); }
 }));
-$('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async () => showResult(true)); });
+$('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async (res, objs) => showResult(true, objs)); });
 
-window.__mii = { camTo: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); }, faceBox: () => { const m = cur(); let o = null; m.root.traverse(x => { if (x.isMesh && /nose/i.test(x.name)) o = x; }); const b = new THREE.Box3().setFromObject(o || m.root, true); return [b.getCenter(new THREE.Vector3()).toArray(), b.getSize(new THREE.Vector3()).toArray()]; }, addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
+window.__mii = { get cache() { return cache; }, exportObjects, camTo: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); }, faceBox: () => { const m = cur(); let o = null; m.root.traverse(x => { if (x.isMesh && /nose/i.test(x.name)) o = x; }); const b = new THREE.Box3().setFromObject(o || m.root, true); return [b.getCenter(new THREE.Vector3()).toArray(), b.getSize(new THREE.Vector3()).toArray()]; }, addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
 }
 </script>
 </body>

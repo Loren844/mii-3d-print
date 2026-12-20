@@ -12,7 +12,12 @@ export function paintCode(n) {
 const esc = s => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 
 // positions: Float32Array (9 floats per triangle, mm); filament: Uint8Array (1-based, per triangle)
-export function build3MF(positions, filament, { name = 'Mii', description = '' } = {}, zipSync, strToU8) {
+// objects: [{ name, positions, filament }] -> several objects in one file (separate pieces)
+export function build3MF(positions, filament, meta, zipSync, strToU8) {
+  const objs = Array.isArray(positions) ? positions : [{ name: meta?.name || 'Mii', positions, filament }];
+  return build3MFObjects(objs, meta || {}, zipSync, strToU8);
+}
+function meshXML(positions, filament) {
   const nt = positions.length / 9;
   // weld identical vertices so every closed part stays closed in the slicer
   const map = new Map(), verts = [], idx = new Uint32Array(nt * 3);
@@ -25,10 +30,7 @@ export function build3MF(positions, filament, { name = 'Mii', description = '' }
     idx[i] = j;
   }
   const parts = [];
-  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n`);
-  parts.push(`<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">Mii vers impression 3D</metadata>\n`);
-  if (description) parts.push(`<metadata name="Description">${esc(description)}</metadata>\n`);
-  parts.push(`<resources>\n<object id="1" type="model" name="${esc(name)}">\n<mesh>\n<vertices>\n`);
+  parts.push(`<mesh>\n<vertices>\n`);
   const r = v => +v.toFixed(4);
   let buf = [];
   for (let j = 0; j < verts.length; j += 3) {
@@ -45,7 +47,19 @@ export function build3MF(positions, filament, { name = 'Mii', description = '' }
     if (buf.length > 20000) { parts.push(buf.join('')); buf = []; }
   }
   parts.push(buf.join(''));
-  parts.push(`</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid="1"/>\n</build>\n</model>\n`);
+  parts.push(`</triangles>\n</mesh>\n`);
+  return parts.join('');
+}
+function build3MFObjects(objs, { name = 'Mii', description = '' }, zipSync, strToU8) {
+  const parts = [];
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">\n`);
+  parts.push(`<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">Mii vers impression 3D</metadata>\n`);
+  if (description) parts.push(`<metadata name="Description">${esc(description)}</metadata>\n`);
+  parts.push(`<resources>\n`);
+  objs.forEach((o, i) => { parts.push(`<object id="${i + 1}" type="model" name="${esc(o.name)}">\n`); parts.push(meshXML(o.positions, o.filament)); parts.push(`</object>\n`); });
+  parts.push(`</resources>\n<build>\n`);
+  objs.forEach((o, i) => parts.push(`<item objectid="${i + 1}"/>\n`));
+  parts.push(`</build>\n</model>\n`);
   const model = strToU8(parts.join(''));
   const files = {
     '[Content_Types].xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>\n`),
