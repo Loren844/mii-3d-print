@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mii vers impression 3D</title>
-<meta name="description" content="Outil qui transforme un Mii exporté en .glb en figurine imprimable en 3D. On dépose le fichier, on choisit une pose parmi 30 ou on la règle à la main, on ajoute un socle avec le nom du Mii, puis on télécharge un STL. Le visage est mis en relief et les facettes peuvent être lissées.">
+<meta name="description" content="Outil qui transforme un Mii exporté en .glb en figurine imprimable en 3D. On dépose le fichier, on choisit une pose parmi 30 ou on la règle à la main, on ajoute un socle avec le nom du Mii, on répartit les couleurs sur ses filaments, puis on télécharge un 3MF multicolore ou un STL. Le visage est mis en relief et les facettes peuvent être lissées.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=M+PLUS+Rounded+1c:wght@800&display=swap" rel="stylesheet">
 <style>
@@ -53,6 +53,14 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 .shapes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .shapes button{height:44px;border:2px solid var(--line);border-radius:10px;background:var(--soft);cursor:pointer;font-size:13px;font-weight:600}
 .shapes button[aria-pressed=true]{border-color:var(--acc);background:var(--acc2)}
+.crow{display:grid;grid-template-columns:44px minmax(0,1fr) 124px;gap:8px;align-items:center;font-size:15px}
+.crow input[type=color]{width:44px;height:36px;border:1px solid var(--line);border-radius:8px;padding:2px;background:var(--bg)}
+.crow select{height:38px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 6px}
+.crow small{display:block;color:var(--mute);font-size:12px}
+#colors{display:flex;flex-direction:column;gap:6px}
+#slots{display:flex;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--mute)}
+#slots span{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:3px 9px 3px 4px}
+#slots i{width:16px;height:16px;border-radius:50%;display:inline-block;border:1px solid var(--line)}
 #log{font-size:14px;color:var(--mute);margin:0;padding-left:18px}#log li.err{color:#d0302f}
 .view{position:sticky;top:12px;border-radius:14px;background:var(--soft);height:calc(100vh - 24px);min-height:480px;overflow:hidden}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -63,7 +71,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 </style>
 <header><div class="w">
 <h1>Mii vers impression 3D</h1>
-<p>Dépose le .glb de ton Mii, choisis une pose, ajoute un socle avec son nom, et récupère un STL prêt pour le slicer. Le visage est mis en relief.</p>
+<p>Dépose le .glb de ton Mii, choisis une pose, ajoute un socle avec son nom, et récupère un 3MF en couleurs (ou un STL) prêt pour le slicer. Le visage est mis en relief.</p>
 </div></header>
 <main>
 <div class="panel">
@@ -100,6 +108,15 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
     </div>
   </details>
 
+  <details id="secColor" open aria-disabled="true">
+    <summary>Couleurs</summary>
+    <div class="box">
+      <label class="row">Nombre de filaments<select id="nfil"><option value="1">1 (une couleur)</option><option value="2">2</option><option value="3">3</option><option value="4" selected>4 (un AMS)</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8 (deux AMS)</option></select><small>Les couleurs proches sont regroupées automatiquement. Tu peux changer le filament de chaque ligne.</small></label>
+      <div id="colors"></div>
+      <div id="slots"></div>
+    </div>
+  </details>
+
   <details id="secPrint" aria-disabled="true">
     <summary>Impression</summary>
     <div class="box">
@@ -109,7 +126,11 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
     </div>
   </details>
 
-  <button id="go" class="btn main" disabled>Télécharger le STL</button>
+  <button id="go3mf" class="btn main" disabled>Télécharger le 3MF en couleurs</button>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <button id="go" class="btn" disabled>Télécharger le STL</button>
+    <button id="viewRes" class="btn" disabled>Voir le résultat</button>
+  </div>
   <ul id="log"></ul>
 </div>
 <div class="view">
@@ -124,6 +145,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 <li>Le visage du .glb est une image transparente. L'outil transforme ses traits foncés (contours, iris, sourcils, moustache, lunettes) en relief posé sur la tête. Le blanc des yeux et les dents restent à plat.</li>
 <li>Les 30 poses viennent des corps Wii U et Miitomo utilisés par Mii Creator. Elles sont transférées sur le squelette de ton Mii, puis ajustables avec les curseurs.</li>
 <li>Le socle s'adapte à la pose. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
+<li>Le fichier 3MF est « peint » : chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer. Dans le slicer, règle simplement la couleur de chaque filament comme indiqué dans la section Couleurs.</li>
 <li>Pour l'impression : supports activés (bras, tête), couche de 0,12 à 0,16 mm. En dessous de 8 cm, les traits fins deviennent difficiles avec une buse de 0,4.</li>
 <li>Ce site n'est pas affilié à Nintendo. Merci à Mii Creator (mii.nxw.pw) pour les exports et les poses.</li>
 </ul>
@@ -133,7 +155,8 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
  "earcut":"https://cdn.jsdelivr.net/npm/earcut@3.0.1/+esm",
- "d3-contour":"https://cdn.jsdelivr.net/npm/d3-contour@4.0.2/+esm"
+ "d3-contour":"https://cdn.jsdelivr.net/npm/d3-contour@4.0.2/+esm",
+ "fflate":"https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"
 }}
 </script>
 <script type="module">
@@ -142,7 +165,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import earcut from 'earcut';
 import { contours } from 'd3-contour';
-import { buildPrintable, toSTL } from './core.js';
+import { zipSync, strToU8 } from 'fflate';
+import { buildPrintable, toSTL, faceFeatureColors } from './core.js';
+import { build3MF } from './threemf.js';
 import { makePoser } from './pose.js';
 import { buildBase, footprintOf } from './base.js';
 
@@ -196,7 +221,10 @@ function readParts(root) {
       image = imgCache.get(mat.map);
       const ua = g.attributes.uv; uv = new Float32Array(n * 2); for (let i = 0; i < n; i++) { uv[2 * i] = ua.getX(i); uv[2 * i + 1] = ua.getY(i); }
     }
-    out.push({ name: `${o.name} ${mat?.name || ''}`, pos, nrm, idx: g.index ? g.index.array : null, uv, image, wrapS: wr(mat?.map?.wrapS), wrapT: wr(mat?.map?.wrapT) });
+    const nm_ = `${o.name} ${mat?.name || ''}`;
+    const gk = /faceline|nose/i.test(nm_) ? ['peau', 'Peau'] : /hair/i.test(nm_) ? ['cheveux', 'Cheveux'] : /legs/i.test(nm_) ? ['pantalon', 'Pantalon'] : /body/i.test(nm_) ? ['haut', 'Haut et bras'] : /hat/i.test(nm_) ? ['chapeau', 'Chapeau'] : [o.name || 'piece', o.name || 'Pièce'];
+    const col = mat?.color ? hexToRgb(mat.color.getHex()) : [0.8, 0.8, 0.8];
+    out.push({ name: nm_, groupKey: gk[0], groupLabel: gk[1], color: col, pos, nrm, idx: g.index ? g.index.array : null, uv, image, wrapS: wr(mat?.map?.wrapS), wrapT: wr(mat?.map?.wrapT) });
   });
   return out;
 }
@@ -249,7 +277,7 @@ function frame() {
   ctl.target.copy(c); cam.near = s.y / 100; cam.far = s.y * 50; cam.updateProjectionMatrix();
   cam.position.set(c.x + s.y * 0.6, c.y + s.y * 0.25, c.z + s.y * 2.4); ctl.update();
 }
-let tm; const soon = () => { clearTimeout(tm); tm = setTimeout(refresh, 60); };
+let tm; const soon = () => { if (resultObj) showResult(false); clearTimeout(tm); tm = setTimeout(refresh, 60); };
 // the name is traced from the font on a canvas: make sure the rounded font is loaded first
 document.fonts?.load('800 40px "M PLUS Rounded 1c"', 'Abc').then(() => { if (gltf) soon(); }).catch(() => {});
 
@@ -305,8 +333,8 @@ $('applyState').addEventListener('click', () => {
 });
 
 // ---------- base controls
-document.querySelectorAll('.shapes button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('.shapes button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); soon(); }));
-for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); soon(); });
+document.querySelectorAll('.shapes button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('.shapes button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (rows.length) drawColors(); soon(); }));
+for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); if (id === 'name' && rows.length) drawColors(); soon(); });
 
 function setScale() {
   // scale from the unposed Mii, so poses never change the size
@@ -329,14 +357,15 @@ async function load(file) {
     if (!POSES) POSES = await (await fetch('./poses.json')).json();
   } catch (e) { logEl.textContent = ''; log("Impossible de lire ce fichier. Il faut un .glb exporté depuis Mii Creator.", true); console.error(e); return; }
   $('empty').style.display = 'none';
-  for (const id of ['secPose', 'secBase', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
+  for (const id of ['secPose', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
   if (!$('name').value) $('name').value = baseName.length <= 16 && !/^mii$/i.test(baseName) ? baseName : '';
   curPose = null; manual = {}; headQuat = null;
   setScale(); frame();
   if (poser) await thumbs(); else { $('poses').textContent = "Ce modèle n'a pas de squelette : les poses ne sont pas disponibles."; }
   refresh();
-  logEl.textContent = ''; log('Prêt. Choisis une pose et un socle, puis télécharge le STL.');
-  $('go').disabled = false;
+  logEl.textContent = ''; log('Prêt. Choisis une pose, un socle et tes couleurs, puis télécharge le 3MF ou le STL.');
+  setupColors(); paintPreview();
+  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
 }
 const drop = $('drop'), fi = $('file');
 drop.addEventListener('click', () => fi.click());
@@ -346,23 +375,137 @@ drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add(
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); });
 
+
+// ---------- colours: groups of parts -> filaments
+const hexToRgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
+const rgbToHex = c => '#' + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function colorName(c) {
+  const [r, g, b] = c, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, sat = mx - mn;
+  if (l < 0.13) return 'noir'; if (sat < 0.12) return l > 0.8 ? 'blanc' : 'gris';
+  let h = mx === r ? ((g - b) / sat) % 6 : mx === g ? (b - r) / sat + 2 : (r - g) / sat + 4; h = (h * 60 + 360) % 360;
+  if (h < 15 || h >= 345) return l < 0.35 ? 'marron' : 'rouge';
+  if (h < 45) return l < 0.45 ? 'marron' : 'orange'; if (h < 70) return 'jaune'; if (h < 170) return 'vert';
+  if (h < 255) return 'bleu'; if (h < 290) return 'violet'; return 'rose';
+}
+let rows = [], faceClusters = [];
+function faceKey(col) {
+  let best = null, bd = 1e9;
+  faceClusters.forEach((f, i) => { const d = dist(f.color, col); if (d < bd) { bd = d; best = i; } });
+  const f = faceClusters[best] || { color: col };
+  return { key: 'face' + (best ?? 0), label: 'Visage ' + colorName(f.color), color: f.color };
+}
+function setupColors() {
+  // face features: cluster their colours
+  faceClusters = [];
+  for (const f of faceFeatureColors(readParts(gltf.scene), libs)) {
+    const c = faceClusters.find(k => dist(k.color, f.color) < 0.2);
+    if (c) { const w = c.area + f.area; c.color = c.color.map((v, i) => (v * c.area + f.color[i] * f.area) / w); c.area = w; }
+    else faceClusters.push({ color: f.color.slice(), area: f.area });
+  }
+  const seen = new Map();
+  for (const p of readParts(gltf.scene)) if (!(p.image && p.uv) && !seen.has(p.groupKey)) seen.set(p.groupKey, { id: p.groupKey, label: p.groupLabel, color: p.color });
+  const order = ['peau', 'haut', 'pantalon', 'cheveux'];
+  rows = [...seen.values()].sort((a, b) => (order.indexOf(a.id) + 99) % 99 - (order.indexOf(b.id) + 99) % 99);
+  faceClusters.sort((a, b) => b.area - a.area).forEach((f, i) => rows.push({ id: 'face' + i, label: 'Visage ' + colorName(f.color), color: f.color }));
+  rows.push({ id: 'socle', label: 'Socle', color: [0.93, 0.93, 0.95] }, { id: 'nom', label: 'Nom', color: [0.04, 0.36, 1] });
+  autoSlots(); drawColors();
+}
+function autoSlots() {
+  const N = +$('nfil').value || 1, slots = [];
+  for (const r of rows) {
+    let best = -1, bd = 1e9; slots.forEach((c, i) => { const d = dist(c, r.color); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0 && (bd < 0.12 || slots.length >= N)) r.slot = best + 1;
+    else { slots.push(r.color); r.slot = slots.length; }
+  }
+}
+const slotColor = n => (rows.find(r => r.slot === n) || { color: [0.8, 0.8, 0.8] }).color;
+function drawColors() {
+  const host = $('colors'); host.textContent = '';
+  const N = +$('nfil').value || 1;
+  for (const r of rows) {
+    if (r.id === 'nom' && !$('name').value.trim()) continue;
+    if ((r.id === 'socle' || r.id === 'nom') && shape === 'none') continue;
+    const row = document.createElement('div'); row.className = 'crow';
+    const ci = document.createElement('input'); ci.type = 'color'; ci.value = rgbToHex(r.color); ci.setAttribute('aria-label', 'Couleur : ' + r.label);
+    ci.addEventListener('input', () => { r.color = hexToRgb(parseInt(ci.value.slice(1), 16)); drawSlots(); paintPreview(); });
+    const lb = document.createElement('div'); lb.textContent = r.label;
+    const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Filament pour ' + r.label);
+    for (let i = 1; i <= N; i++) { const o = document.createElement('option'); o.value = i; o.textContent = 'Filament ' + i; sel.append(o); }
+    sel.value = r.slot;
+    sel.addEventListener('change', () => { r.slot = +sel.value; drawSlots(); paintPreview(); });
+    row.append(ci, lb, sel); host.append(row);
+  }
+  drawSlots();
+}
+function drawSlots() {
+  const host = $('slots'); host.textContent = '';
+  const used = [...new Set(rows.map(r => r.slot))].sort((a, b) => a - b);
+  for (const n of used) { const s = document.createElement('span'); const i = document.createElement('i'); i.style.background = rgbToHex(slotColor(n)); s.append(i, document.createTextNode('Filament ' + n)); host.append(s); }
+}
+function paintPreview() {
+  baseMat.color.setRGB(...slotColor((rows.find(r => r.id === 'socle') || {}).slot || 1), THREE.SRGBColorSpace);
+  textMat.color.setRGB(...slotColor((rows.find(r => r.id === 'nom') || {}).slot || 1), THREE.SRGBColorSpace);
+  if (resultObj) showResult(true);
+}
+$('nfil').addEventListener('change', () => { autoSlots(); drawColors(); paintPreview(); });
+
 // ---------- build + download
+let cache = { key: null, res: null };
 function buildAll() {
+  const key = JSON.stringify([curPose?.name, manual, headQuat, shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
+  if (cache.key === key) return cache.res;
   poser?.apply(curPose, manual, headQuat);
   const parts = readParts(gltf.scene);
   const rel = +$('r').value || 0.6;
-  const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), log }, libs);
+  const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), faceKey, log }, libs);
   const mii = r.positions;
   let mz = Infinity; for (let i = 2; i < mii.length; i += 3) mz = Math.min(mz, mii[i]);
   const b = makeBase(rawMM(parts), mz); // same footprint as the preview, feet height from the final mesh
-  const pieces = [mii]; if (b) { pieces.push(b.base); if (b.text) pieces.push(b.text); }
-  let n = 0; for (const p of pieces) n += p.length;
-  const all = new Float32Array(n); let k = 0; for (const p of pieces) { all.set(p, k); k += p.length; }
+  // per-triangle row id
+  const rowIds = [...r.labels].map(g => r.groups[g].key);
+  const pieces = [[mii, rowIds]];
+  if (b) { pieces.push([b.base, 'socle']); if (b.text) pieces.push([b.text, 'nom']); }
+  let n = 0; for (const [p] of pieces) n += p.length;
+  const all = new Float32Array(n), tri = []; let k = 0;
+  for (const [p, ids] of pieces) { all.set(p, k); k += p.length; for (let t = 0; t < p.length / 9; t++) tri.push(typeof ids === 'string' ? ids : ids[t]); }
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (let i = 0; i < all.length; i += 3) { x0 = Math.min(x0, all[i]); x1 = Math.max(x1, all[i]); y0 = Math.min(y0, all[i + 1]); y1 = Math.max(y1, all[i + 1]); z0 = Math.min(z0, all[i + 2]); z1 = Math.max(z1, all[i + 2]); }
   const ox = (x0 + x1) / 2, oy = (y0 + y1) / 2;
   for (let i = 0; i < all.length; i += 3) { all[i] -= ox; all[i + 1] -= oy; all[i + 2] -= z0; }
-  return { positions: all, size: [x1 - x0, y1 - y0, z1 - z0] };
+  cache = { key, res: { positions: all, rowOf: tri, size: [x1 - x0, y1 - y0, z1 - z0] } };
+  return cache.res;
+}
+const slotsOf = res => { const m = new Map(rows.map(r => [r.id, r.slot])); return Uint8Array.from(res.rowOf, id => m.get(id) || 1); };
+// result view: the printable mesh, coloured by filament
+let resultObj = null;
+function showResult(on) {
+  if (resultObj) { scene.remove(resultObj); resultObj.geometry.dispose(); resultObj = null; }
+  const edit = [gltf?.scene, baseObj, textObj];
+  if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; return; }
+  const res = cache.res, sl = slotsOf(res), nt = res.positions.length / 9;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(mmToModel(res.positions), 3));
+  const col = new Float32Array(nt * 9), c = new THREE.Color();
+  for (let t = 0; t < nt; t++) { c.setRGB(...slotColor(sl[t]), THREE.SRGBColorSpace); for (let v = 0; v < 3; v++) { col[9 * t + 3 * v] = c.r; col[9 * t + 3 * v + 1] = c.g; col[9 * t + 3 * v + 2] = c.b; } }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+  // place it where the editable model is (preview frame: raw mm centred on the Mii's feet)
+  resultObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }));
+  const box = new THREE.Box3().setFromObject(gltf.scene, true), bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position);
+  const ref = baseObj ? new THREE.Box3().setFromObject(baseObj).union(box) : box;
+  resultObj.position.set((ref.min.x + ref.max.x) / 2 - (bb.min.x + bb.max.x) / 2, ref.min.y - bb.min.y, (ref.min.z + ref.max.z) / 2 - (bb.min.z + bb.max.z) / 2);
+  scene.add(resultObj);
+  for (const o of edit) if (o) o.visible = false;
+  $('viewRes').textContent = "Revenir à l'édition";
+}
+async function withBuild(fn) {
+  if (!gltf) return;
+  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = true;
+  if (!cache.res || cache.key === null) { logEl.textContent = ''; log('Calcul du modèle (quelques secondes)…'); }
+  await new Promise(r => setTimeout(r, 40));
+  try { const res = buildAll(); logEl.textContent = ''; log(`Modèle prêt : ${res.size.map(v => v.toFixed(0)).join(' × ')} mm, ${(res.positions.length / 9).toLocaleString('fr-FR')} triangles.`); await fn(res); }
+  catch (e) { log('Erreur : ' + e.message, true); console.error(e); }
+  for (const id of ['go', 'go3mf', 'viewRes']) $(id).disabled = false;
 }
 let dl = null;
 if (window.claude?.use) window.claude.use('downloads').then(d => { dl = d; }).catch(() => {});
@@ -372,20 +515,22 @@ async function save(name, blob) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); return true;
 }
 let last = null;
-$('go').addEventListener('click', async () => {
-  if (!gltf) return;
-  $('go').disabled = true; logEl.textContent = ''; log('Calcul du STL (quelques secondes)…');
-  await new Promise(r => setTimeout(r, 40));
-  try {
-    last = buildAll();
-    const name = `${baseName} ${Math.round(+$('h').value)}mm.stl`;
-    logEl.textContent = '';
-    log(`STL prêt : ${last.size.map(v => v.toFixed(0)).join(' × ')} mm, ${(last.positions.length / 9).toLocaleString('fr-FR')} triangles.`);
-    if (await save(name, new Blob([toSTL(last.positions)], { type: 'model/stl' }))) log('Téléchargé : ' + name);
-  } catch (e) { log('Erreur : ' + e.message, true); console.error(e); }
-  $('go').disabled = false;
-});
-window.__mii = { load, get last() { return last; }, buildAll, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, set: (k, v) => { manual[k] = v; refresh(); } };
+const fileBase = () => `${baseName} ${Math.round(+$('h').value)}mm`;
+$('go').addEventListener('click', () => withBuild(async res => {
+  last = res; const name = fileBase() + '.stl';
+  if (await save(name, new Blob([toSTL(res.positions)], { type: 'model/stl' }))) log('Téléchargé : ' + name);
+}));
+$('go3mf').addEventListener('click', () => withBuild(async res => {
+  last = res; const name = fileBase() + '.3mf';
+  const sl = slotsOf(res);
+  const used = [...new Set(sl)].sort((a, b) => a - b);
+  const desc = used.map(n => `Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')} (${rgbToHex(slotColor(n))})`).join(' ; ');
+  const data = build3MF(res.positions, sl, { name: baseName, description: desc }, zipSync, strToU8);
+  last.threemf = data;
+  if (await save(name, new Blob([data], { type: 'model/3mf' }))) { log('Téléchargé : ' + name); for (const n of used) log(`Filament ${n} : ${rows.filter(r => r.slot === n).map(r => r.label).join(', ')}`); }
+}));
+$('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async () => showResult(true)); });
+window.__mii = { load, get last() { return last; }, get rows() { return rows; }, buildAll, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, set: (k, v) => { manual[k] = v; refresh(); } };
 }
 </script>
 </body>

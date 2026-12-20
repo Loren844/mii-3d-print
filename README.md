@@ -10,11 +10,14 @@ Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en
 - **Coller l'état** d'un « Custom Render » de Mii Creator pour reprendre sa pose et l'orientation de la tête.
 - **Socle** rond, ovale, carré arrondi ou hexagonal, ajusté à la pose, avec le **nom en relief** (police M PLUS Rounded). Les pieds sont enfoncés de 0,6 mm pour une impression en une pièce.
 
+- **Multicolore** : export **3MF peint** (chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer). Couleurs détectées automatiquement (peau, cheveux, haut, pantalon, traits du visage, socle, nom), regroupées selon le nombre de filaments (1 à 8), modifiables, avec un aperçu du résultat.
+
 ## Fichiers
 - `index.html` : l'interface (three.js, earcut et d3-contour chargés depuis jsDelivr).
 - `core.js` : fermeture des pièces, lissage, relief du visage, export STL.
 - `pose.js` : transfert de pose et réglages manuels.
 - `base.js` : socle et texte en relief.
+- `threemf.js` : écriture du 3MF peint (`paint_color` et `slic3rpe:mmu_segmentation`).
 - `poses.json` : rotations des os pour les 30 poses, relatives à la pose en T.
 
 Non affilié à Nintendo. Poses issues des modèles de corps utilisés par Mii Creator.

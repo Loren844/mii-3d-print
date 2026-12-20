@@ -23,7 +23,11 @@ export function buildPrintable(parts, opts, libs) {
   const relief = reliefMM / S, depth = depthMM / S, maxEdge = maxEdgeMM / S;
 
   const out = []; // flat triangle soup in model units
-  const pushTri = (a, b, c) => out.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  const labels = []; // group index per triangle
+  const groups = [], gIndex = new Map();
+  const gid = (key, label, color) => { if (!gIndex.has(key)) { gIndex.set(key, groups.length); groups.push({ key, label, color, tris: 0 }); } return gIndex.get(key); };
+  let curG = 0;
+  const pushTri = (a, b, c) => { out.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); labels.push(curG); groups[curG].tris++; };
 
   // ---------- solids: weld + cap holes, geometry untouched otherwise
   let capped = 0; const smoothHeads = [];
@@ -42,6 +46,7 @@ export function buildPrintable(parts, opts, libs) {
     }
     let V = verts, Tr = tris;
     for (let l = 0; l < smooth; l++) ({ V, T: Tr } = loopSubdivide(V, Tr, creaseDeg));
+    curG = gid(p.groupKey || p.name || 'piece', p.groupLabel || p.name || 'Pièce', p.color || [0.8, 0.8, 0.8]);
     for (const t of Tr) pushTri(V[t[0]], V[t[1]], V[t[2]]);
     if (heads.includes(p)) smoothHeads.push({ V, T: Tr });
   }
@@ -88,6 +93,10 @@ export function buildPrintable(parts, opts, libs) {
       let uvs = []; for (let i = 0; i < flat.length; i += 2) uvs.push([flat[i], flat[i + 1]]);
       let tri = earcut(flat, holes.length ? holes : null, 2);
       let T = []; for (let i = 0; i < tri.length; i += 3) T.push([tri[i], tri[i + 1], tri[i + 2]]);
+      // colour of this face feature = mean texture colour over its area
+      const col = featureColor(d, uvs, T);
+      const fk = opts.faceKey ? opts.faceKey(col) : { key: 'visage', label: 'Visage', color: col };
+      curG = gid(fk.key, fk.label, fk.color);
       // lift, refine (uniform midpoint subdivision keeps mesh conforming)
       let L;
       for (let lvl = 0; ; lvl++) {
@@ -133,7 +142,7 @@ export function buildPrintable(parts, opts, libs) {
   }
   const off = opts.center === false ? [0, 0, 0] : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]];
   for (let i = 0; i < n; i += 3) { res[i] -= off[0]; res[i + 1] -= off[1]; res[i + 2] -= off[2]; }
-  return { positions: res, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
+  return { positions: res, labels: new Uint16Array(labels), groups, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
 }
 
 export function toSTL(positions) {
@@ -173,6 +182,45 @@ function cleanRing(r) {
 }
 
 function hasAlpha(img) { let t = 0; for (let i = 3; i < img.data.length; i += 28) if (img.data[i] < 128) { t++; if (t > 10) return true; } return false; }
+
+function texRGBA(d, u, v) {
+  const { w, h, data } = d.image;
+  const loc = (t, mode) => { const i = Math.floor(t); let f = t - i; if (mode === 'clamp') f = Math.min(1, Math.max(0, t)); else if (mode === 'mirror' && (i & 1)) f = 1 - f; return f; };
+  const x = Math.min(w - 1, Math.floor(loc(u, d.wrapS || 'repeat') * w)), y = Math.min(h - 1, Math.floor(loc(v, d.wrapT || 'repeat') * h));
+  const k = 4 * (y * w + x); return [data[k] / 255, data[k + 1] / 255, data[k + 2] / 255, data[k + 3] / 255];
+}
+// mean colour of opaque pixels inside a triangulated UV polygon (samples on a small grid per triangle)
+function featureColor(d, uvs, T) {
+  let r = 0, g = 0, b = 0, wsum = 0;
+  for (const [i, j, k] of T) {
+    const A = uvs[i], B = uvs[j], C = uvs[k];
+    const ar = Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1])) / 2;
+    for (const [p, q] of [[1 / 3, 1 / 3], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6]]) {
+      const u = A[0] + p * (B[0] - A[0]) + q * (C[0] - A[0]), v = A[1] + p * (B[1] - A[1]) + q * (C[1] - A[1]);
+      const c = texRGBA(d, u, v); if (c[3] < 0.5) continue;
+      r += c[0] * ar; g += c[1] * ar; b += c[2] * ar; wsum += ar;
+    }
+  }
+  return wsum ? [r / wsum, g / wsum, b / wsum] : [0.1, 0.1, 0.1];
+}
+
+// Fast pass for the UI: the colours of the face features, without building geometry.
+export function faceFeatureColors(parts, libs, thr = 0.62) {
+  const { earcut, contours } = libs, out = [];
+  for (const d of parts.filter(p => p.image && p.uv && hasAlpha(p.image))) {
+    const { W, H, vals, u0, v0, w, h } = decalField(d, thr);
+    const polys = contours().size([W, H]).thresholds([127.5])(vals)[0].coordinates;
+    for (const poly of polys) {
+      const rings = poly.map(r => cleanRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]))).filter(r => r.length >= 3);
+      if (!rings.length || Math.abs(ringArea(rings[0])) * w * h < 6) continue;
+      const flat = [], holes = []; for (const r of rings) { if (flat.length) holes.push(flat.length / 2); for (const q of r) flat.push(q[0], q[1]); }
+      const uvs = []; for (let i = 0; i < flat.length; i += 2) uvs.push([flat[i], flat[i + 1]]);
+      const t = earcut(flat, holes.length ? holes : null, 2), T = []; for (let i = 0; i < t.length; i += 3) T.push([t[i], t[i + 1], t[i + 2]]);
+      out.push({ color: featureColor(d, uvs, T), area: Math.abs(ringArea(rings[0])) });
+    }
+  }
+  return out;
+}
 
 // Relief field of a decal: opaque AND dark pixels (white of the eyes, teeth stay flat).
 // The texture is laid out over every UV tile the mesh uses, honouring repeat / mirrored repeat.
