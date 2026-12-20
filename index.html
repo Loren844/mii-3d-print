@@ -32,7 +32,11 @@ main{max-width:1320px;margin:0 auto;padding:16px 20px 28px;display:grid;grid-tem
 details{border:1px solid var(--line);border-radius:14px;background:var(--bg)}
 details[aria-disabled=true]{opacity:.5;pointer-events:none}
 summary{cursor:pointer;padding:12px 14px;font-weight:800;font-size:17px;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:44px}
-summary::after{content:"+";font-size:20px;color:var(--mute)}details[open] summary::after{content:"–"}
+summary::after{content:"+";font-size:20px;color:var(--mute)}details[open]>summary::after{content:"–"}
+details.sub{border-radius:10px;background:var(--soft)}details.sub>summary{font-size:15px;font-weight:700;padding:8px 12px;min-height:40px}
+.subbox{padding:0 12px 12px;display:flex;flex-direction:column;gap:8px}.hint{color:var(--mute);font-size:13px}
+#moveMode{position:absolute;left:12px;top:12px;height:40px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-weight:700;padding:0 12px;cursor:pointer;display:none}
+#moveMode[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
 .box{padding:0 14px 14px;display:flex;flex-direction:column;gap:10px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:4px 10px;align-items:center;font-weight:600;font-size:15px}
 .row small{grid-column:1/-1;color:var(--mute);font-weight:400;font-size:13px}
@@ -101,21 +105,26 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
     <summary id="poseTitle">Pose</summary>
     <div class="box">
       <div id="poses" role="group" aria-label="Poses"></div>
+      <details class="sub"><summary>Réglages fins de la pose</summary><div class="subbox">
       <h3>Tête</h3>
       <div id="slHead"></div>
       <h3>Bras</h3>
       <div id="slArms"></div>
       <h3>Jambes et buste</h3>
       <div id="slLegs"></div>
-      <h3>Place dans la scène</h3>
+      </div></details>
+      <details class="sub"><summary>Place dans la scène</summary><div class="subbox">
       <div id="slPlace"></div>
+      <small class="hint">Tu peux aussi activer « Déplacer les Mii » au-dessus de l'aperçu et les glisser à la souris.</small>
+      </div></details>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <button class="btn" id="resetManual">Remettre la pose à zéro</button>
         <button class="btn" id="arrange">Réaligner tous les Mii</button>
       </div>
-      <h3>Reprendre un réglage de Mii Creator</h3>
+      <details class="sub"><summary>Reprendre un réglage de Mii Creator</summary><div class="subbox">
       <textarea id="state" placeholder="Dans Mii Creator : Custom Render, « Copier l'état », puis colle ici"></textarea>
       <button class="btn" id="applyState">Appliquer l'état à ce Mii</button>
+      </div></details>
     </div>
   </details>
 
@@ -166,8 +175,9 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
       <label class="row">Relief du visage (mm)<input id="r" type="number" min="0.2" max="3" step="0.1" value="0.6"></label>
       <label class="row">Épaissir les traits fins<select id="grow"><option value="0">Non</option><option value="0.2">+0,2 mm</option><option value="0.4">+0,4 mm</option><option value="0.6">+0,6 mm</option></select><small>Élargit les traits du visage (contours, sourcils, lunettes) pour qu'ils sortent bien avec ta buse.</small></label>
       <h3>Format</h3>
-      <label class="row">Ce que tu imprimes<select id="fmt"><option value="whole">Figurine en une pièce</option><option value="pieces">En pièces : tête, corps, socle</option><option value="keychain">Porte-clés (tête + anneau)</option><option value="badge">Badge (tête, dos plat)</option></select><small id="fmtHelp">Tout s'imprime d'un bloc.</small></label>
-      <label class="row" style="grid-template-columns:auto minmax(0,1fr)"><input id="mag" type="checkbox" style="width:22px;height:22px"> Logements pour aimants<small>Sous le socle (un par Mii) ou au dos du badge.</small></label>
+      <label class="row">Ce que tu imprimes<select id="fmt"><option value="whole">Figurine en une pièce</option><option value="pieces">En pièces : tête, corps, socle</option><option value="keychain">Porte-clés 3D (tête + anneau)</option><option value="flat">Porte-clés 2D (Mii entier, plat)</option><option value="badge">Badge (tête, dos plat)</option></select><small id="fmtHelp">Tout s'imprime d'un bloc.</small></label>
+      <label class="row" id="flatBox" hidden>Hauteur du porte-clés (mm)<input id="flatH" type="number" min="25" max="150" step="1" value="60"></label>
+      <label class="row" id="magRow" style="grid-template-columns:auto minmax(0,1fr)"><input id="mag" type="checkbox" style="width:22px;height:22px"> Logements pour aimants<small>Sous le socle (un par Mii) ou au dos du badge.</small></label>
       <div id="magBox" hidden style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
         <label class="row" style="grid-template-columns:minmax(0,1fr) 70px">Diamètre (mm)<input id="magD" type="number" min="3" max="20" step="0.5" value="6"></label>
         <label class="row" style="grid-template-columns:minmax(0,1fr) 70px">Épaisseur (mm)<input id="magH" type="number" min="1" max="6" step="0.5" value="2"></label>
@@ -185,6 +195,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 </div>
 <div class="view">
   <canvas id="cv"></canvas>
+  <button id="moveMode" aria-pressed="false" title="Glisser un Mii pour le déplacer (Échap pour arrêter)">✥ Déplacer les Mii</button>
   <div id="empty">L'aperçu 3D apparaît ici.<br>Tourne avec la souris, zoome avec la molette.</div>
   <div id="stats"></div>
 </div>
@@ -214,6 +225,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import earcut from 'earcut';
 import { contours } from 'd3-contour';
 import { zipSync, strToU8 } from 'fflate';
@@ -221,7 +233,7 @@ import { buildPrintable, toSTL, faceFeatureColors, cleanSoup } from './core.js';
 import { build3MF } from './threemf.js';
 import { makePoser } from './pose.js';
 import { buildBase, buildPodium, podiumHeights, footprintOf } from './base.js';
-import { loadManifold, separatePieces, keychain, badge, magnetHoles, toManifold, toSoup, recolor } from './parts.js';
+import { loadManifold, separatePieces, keychain, badge, magnetHoles, toManifold, toSoup, flatKeychain } from './parts.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -239,6 +251,7 @@ const cur = () => miis[active];
 // ---------- viewer
 const canvas = $('cv');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); log("L'aperçu 3D s'est arrêté (le navigateur a coupé la carte graphique). Sauvegarde le projet et recharge la page.", true); });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(32, 1, 0.01, 100);
@@ -370,10 +383,11 @@ function refresh() {
   baseObjs = [];
   const b = makeBase(list);
   if (b) for (const p of b.pieces) {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(p.positions), 3)); g.computeVertexNormals();
+    let g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(p.positions), 3)); g = toCreasedNormals(g, 0.6);
     const o = new THREE.Mesh(g, matFor(p.group)); scene.add(o); baseObjs.push(o);
   }
-  syncBaseRows(b ? [...new Set(b.pieces.map(p => p.group))] : []);
+  syncBaseRows(fmt() === 'flat' ? ['fond'] : b ? [...new Set(b.pieces.map(p => p.group))] : []);
+  for (const o of baseObjs) if (o) o.visible = fmt() !== 'flat'; // the 2D keychain has no base
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   const acc = a => { for (let i = 0; i < a.length; i += 3) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); z0 = Math.min(z0, a[i + 2]); z1 = Math.max(z1, a[i + 2]); } };
   list.forEach(acc); if (b) b.pieces.forEach(p => acc(p.positions));
@@ -394,7 +408,7 @@ document.fonts?.load('800 40px "M PLUS Rounded 1c"', 'Abc').then(() => { if (mii
 // ---------- pose thumbnails of one Mii
 function thumbs(m) {
   const list = [{ label: 'Aucune', pose: null }, ...POSES.wiiu.map((p, i) => ({ label: 'U' + (i + 1), pose: p })), ...POSES.miitomo.map((p, i) => ({ label: 'M' + (i + 1), pose: p }))];
-  const tr = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); tr.setSize(96, 128);
+  const tr = thumbs.r || (thumbs.r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })); tr.setSize(96, 128);
   const ts = new THREE.Scene(); ts.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2)); const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 2, 3); ts.add(d);
   scene.remove(m.root); ts.add(m.root);
   m.root.position.set(0, 0, 0); m.root.rotation.set(0, 0, 0);
@@ -406,7 +420,7 @@ function thumbs(m) {
     tc.position.set(c.x, c.y, c.z + dd + s.z / 2); tc.lookAt(c); tr.render(ts, tc);
     return { ...it, src: tr.domElement.toDataURL() };
   });
-  ts.remove(m.root); scene.add(m.root); tr.dispose();
+  ts.remove(m.root); scene.add(m.root);
 }
 function drawPoses() {
   const host = $('poses'); host.textContent = '';
@@ -536,7 +550,7 @@ function drawMiis() {
 }
 function select(i) { active = i; drawMiis(); drawPoses(); syncSliders(); drawExprs(); }
 function remove(i) {
-  const [m] = miis.splice(i, 1); scene.remove(m.root);
+  const [m] = miis.splice(i, 1); scene.remove(m.root); $('moveMode').style.display = miis.length > 1 ? 'block' : 'none';
   active = Math.min(active, miis.length - 1);
   if (!miis.length) { location.reload(); return; }
   arrange(); setScale(); defaultName(); setupColors(); select(active); frame(); soon();
@@ -603,11 +617,11 @@ function setupColors() {
 // rows of the base: one per element present (socle, texte, texture, anneau, décors...)
 let miiRows = [], baseRows = [], lastBaseGroups = [], baseGroupsKey = null;
 const baseColors = new Map(); // colours the user picked for base elements
-const BASE_LABEL = { socle: 'Socle', nom: 'Texte', texture: 'Texture du dessus', anneau: 'Anneau', plaque: 'Plaque', chiffre: 'Chiffres', tronc: 'Tronc du sapin', feuillage: 'Feuillage', ballon: 'Ballon', banc: 'Banc', panneau: 'Panneau' };
+const BASE_LABEL = { fond: 'Fond du porte-clés', socle: 'Socle', nom: 'Texte', texture: 'Texture du dessus', anneau: 'Anneau', plaque: 'Plaque', chiffre: 'Chiffres', tronc: 'Tronc du sapin', feuillage: 'Feuillage', ballon: 'Ballon', banc: 'Banc', panneau: 'Panneau' };
 function baseDefault(g) {
   const tex = { herbe: '#4aa53a', paves: '#8c8f96', damier: '#1d1f24', parquet: '#a8743f' }[$('tex').value] || '#888888';
   const socle = { simple: '#eeeef2', trophee: '#33363d', rocher: '#8e8a84', podium: '#f2f2f5' }[style];
-  const hex = { socle, nom: style === 'trophee' ? '#1d1f24' : '#0a5cff', texture: tex, anneau: '#d6a73a', plaque: '#d6a73a', chiffre: '#d6a73a', tronc: '#7a4a24', feuillage: '#2f8f3c', ballon: '#f4f4f4', banc: '#a8743f', panneau: '#c79552' }[g] || '#cccccc';
+  const hex = { fond: '#f4f4f6', socle, nom: style === 'trophee' ? '#1d1f24' : '#0a5cff', texture: tex, anneau: '#d6a73a', plaque: '#d6a73a', chiffre: '#d6a73a', tronc: '#7a4a24', feuillage: '#2f8f3c', ballon: '#f4f4f4', banc: '#a8743f', panneau: '#c79552' }[g] || '#cccccc';
   return hexToRgb(parseInt(hex.slice(1), 16));
 }
 function syncBaseRows(groups, force) {
@@ -615,7 +629,7 @@ function syncBaseRows(groups, force) {
   const key = groups.join(',') + '|' + style + '|' + $('tex').value;
   if (!force && key === baseGroupsKey) return;
   baseGroupsKey = key;
-  const order = ['socle', 'texture', 'nom', 'anneau', 'plaque', 'chiffre', 'tronc', 'feuillage', 'ballon', 'banc', 'panneau'];
+  const order = ['fond', 'socle', 'texture', 'nom', 'anneau', 'plaque', 'chiffre', 'tronc', 'feuillage', 'ballon', 'banc', 'panneau'];
   baseRows = groups.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(g => ({ id: g, label: BASE_LABEL[g] || g, color: baseColors.get(g + '|' + style + '|' + $('tex').value) || baseDefault(g), base: true }));
   rows = [...miiRows, ...baseRows];
   if (!rows.length) return;
@@ -680,9 +694,9 @@ function updateBaseUI() {
   $('tplace').disabled = style === 'trophee' || style === 'podium';
 }
 for (const id of ['tex', 'tplace', 'signText']) $(id).addEventListener('input', () => soon());
-const FMT_HELP = { whole: "Tout s'imprime d'un bloc.", pieces: 'Tête, corps et socle séparés : moins de supports, impression plus propre. Le cou porte un tenon, la tête son logement, et le socle a l’empreinte des pieds.', keychain: 'La tête seule, avec un anneau pour la chaîne. Règle la taille avec « Hauteur » (la tête fait environ 45 % de la hauteur du Mii).', badge: 'La tête coupée à plat derrière, à poser à plat sur le plateau. Coche les aimants pour un badge de frigo.' };
-function updateFmtUI() { $('fmtHelp').textContent = FMT_HELP[fmt()]; $('magBox').hidden = !$('mag').checked; $('magBox').style.display = $('mag').checked ? 'grid' : 'none'; }
-for (const id of ['fmt', 'mag', 'magD', 'magH', 'grow']) $(id).addEventListener('input', () => { updateFmtUI(); if (resultObj) showResult(false); if (id === 'fmt') soon(); });
+const FMT_HELP = { whole: "Tout s'imprime d'un bloc.", pieces: 'Tête, corps et socle séparés : moins de supports, impression plus propre. Le cou porte un tenon, la tête son logement, et le socle a l’empreinte des pieds.', keychain: 'La tête seule, avec un anneau pour la chaîne. Règle la taille avec « Hauteur » (la tête fait environ 45 % de la hauteur du Mii).', badge: 'La tête coupée à plat derrière, à poser à plat sur le plateau. Coche les aimants pour un badge de frigo.', flat: 'Tes Mii vus de face, en aplats de couleur sur une plaque avec un contour et un anneau. 3,4 mm d’épaisseur, sans support. La pose et la place de chaque Mii comptent, le socle n’est pas utilisé.' };
+function updateFmtUI() { $('fmtHelp').textContent = FMT_HELP[fmt()]; $('flatBox').hidden = fmt() !== 'flat'; $('magRow').hidden = fmt() === 'flat'; if (fmt() === 'flat') $('mag').checked = false; $('magBox').hidden = !$('mag').checked; $('magBox').style.display = $('mag').checked ? 'grid' : 'none'; }
+for (const id of ['fmt', 'mag', 'magD', 'magH', 'grow', 'flatH']) $(id).addEventListener('input', () => { updateFmtUI(); if (resultObj) showResult(false); if (id === 'fmt') soon(); });
 updateFmtUI();
 for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); soon(); });
 
@@ -704,7 +718,7 @@ async function addFiles(files) {
     miis.push(m);
   }
   if (!miis.length) return;
-  $('empty').style.display = 'none';
+  $('empty').style.display = 'none'; $('moveMode').style.display = miis.length > 1 ? 'block' : 'none';
   for (const id of ['secPose', 'secExpr', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
   setScale(); arrange(); defaultName();
   for (const m of miis) placeMii(m);
@@ -723,7 +737,7 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 
 
 // ---------- projects: everything in one .json (the .glb files included)
-const UI_IDS = ['h', 's', 'r', 'grow', 'fmt', 'mag', 'magD', 'magH', 'name', 'textH', 'baseT', 'margin', 'tex', 'tplace', 'signText', 'nfil', ...DECORS.map(([k]) => 'd_' + k)];
+const UI_IDS = ['h', 's', 'r', 'grow', 'fmt', 'flatH', 'mag', 'magD', 'magH', 'name', 'textH', 'baseT', 'margin', 'tex', 'tplace', 'signText', 'nfil', ...DECORS.map(([k]) => 'd_' + k)];
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = t => { const s = atob(t), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
 const poseRef = p => { if (!p) return null; for (const set of ['wiiu', 'miitomo']) { const i = POSES[set].indexOf(p); if (i >= 0) return { set, i }; } return null; };
@@ -761,10 +775,14 @@ $('projFile').addEventListener('change', async () => {
 // ---------- drag a Mii in the preview to move it
 {
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  let drag = null;
+  let drag = null, moving = false;
+  const mm = $('moveMode');
+  const setMoving = on => { moving = on; mm.setAttribute('aria-pressed', String(on)); canvas.style.cursor = on ? 'move' : ''; };
+  mm.addEventListener('click', () => setMoving(!moving));
+  addEventListener('keydown', e => { if (e.key === 'Escape' && moving) setMoving(false); });
   const hitAt = e => { const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, cam); };
   canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || resultObj || !miis.length) return;
+    if (e.button !== 0 || resultObj || !miis.length || !moving) return;
     hitAt(e);
     const hits = ray.intersectObjects(miis.map(m => m.root), true);
     if (!hits.length) return;
@@ -784,7 +802,7 @@ $('projFile').addEventListener('change', async () => {
     if (drag.m === cur()) syncSliders();
     soon();
   });
-  const end = e => { if (!drag) return; drag = null; ctl.enabled = true; canvas.style.cursor = ''; try { canvas.releasePointerCapture(e.pointerId); } catch (x) {} };
+  const end = e => { if (!drag) return; drag = null; ctl.enabled = true; canvas.style.cursor = moving ? 'move' : ''; try { canvas.releasePointerCapture(e.pointerId); } catch (x) {} };
   canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
 }
 
@@ -840,7 +858,7 @@ function buildAll() {
 const MANIFOLD_URL = new URL('./vendor/manifold/', location.href).href;
 async function exportObjects(res) {
   const mode = fmt(), mag = $('mag').checked ? { d: +$('magD').value || 6, h: +$('magH').value || 2 } : null;
-  const key = mode + JSON.stringify(mag);
+  const key = mode + JSON.stringify(mag) + (mode === 'flat' ? $('flatH').value : '');
   if (res.exp && res.exp.key === key) return res.exp.objs;
   let objs;
   const H = +$('h').value || 100;
@@ -856,7 +874,7 @@ async function exportObjects(res) {
       const ids = [], parts = [];
       let k = 0; for (const p of res.basePieces) if (p.group !== 'socle') rest.push(p);
       const sp = concatF(socle.map(p => p.positions));
-      const drilled = toSoup(magnetHoles(toManifold(sp).solid, magnets));
+      const drilled = toSoup(magnetHoles(toManifold(sp, new Array(sp.length / 9).fill('socle')).solid, magnets));
       // everything else (Miis, base decorations) unchanged
       const others = []; const oid = [];
       res.perMii.forEach(p => { others.push(p.head.pos, p.body.pos); for (const x of p.head.ids) oid.push(x); for (const x of p.body.ids) oid.push(x); });
@@ -869,6 +887,9 @@ async function exportObjects(res) {
       for (const p of res.basePieces) pcs.push({ pos: p.positions, ids: new Array(p.positions.length / 9).fill(p.group), kind: 'base' });
       const r = Math.min(4, Math.max(1.5, 0.022 * H));
       objs = separatePieces(pcs, { necks: res.perMii.map(p => ({ neck: p.neck, headC: p.headC, r })), names: miis.map(m => m.name), floors: res.perMii.map(p => res.basePieces.length ? p.minZ + SINK - 1.0 : p.minZ + 0.4), magnets });
+    } else if (mode === 'flat') {
+      const items = []; res.perMii.forEach(p => items.push(p.head, p.body));
+      objs = flatKeychain(items, { name: miis.map(m => m.name).join(' & '), height: Math.min(150, Math.max(25, +$('flatH').value || 60)) }, contours);
     } else if (mode === 'keychain') objs = res.perMii.flatMap((p, mi) => keychain(p.head, { name: miis[mi].name, ring: Math.max(3.5, H * 0.04), tube: Math.max(1.2, H * 0.012) }));
     else objs = res.perMii.flatMap((p, mi) => badge(p.head, { name: miis[mi].name, magnet: mag }));
     if (mode === 'keychain' || mode === 'badge') { // several heads: side by side
@@ -904,7 +925,7 @@ const slotsOf = res => { const m = new Map(rows.map(r => [r.id, r.slot])); retur
 function showResult(on, objs) {
   if (resultObj) { scene.remove(resultObj); resultObj.geometry.dispose(); resultObj = null; }
   const edit = [...miis.map(m => m.root), ...baseObjs];
-  if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; if (showResult.framed) { showResult.framed = false; frame(); refresh(); } return; }
+  if (!on || !cache.res) { for (const o of edit) if (o) o.visible = !(fmt() === 'flat' && baseObjs.includes(o)); $('viewRes').textContent = 'Voir le résultat'; if (showResult.framed) { showResult.framed = false; frame(); refresh(); } return; }
   const res = cache.res;
   objs = objs || res.exp?.objs || [{ pos: res.positions, ids: res.rowOf }];
   const pos = concatF(objs.map(o => o.pos)), ids = objs.flatMap(o => o.ids);
@@ -914,20 +935,23 @@ function showResult(on, objs) {
   const back = new Float32Array(pos.length);
   for (let i = 0; i < back.length; i += 3) { back[i] = pos[i] + sh[0]; back[i + 1] = pos[i + 1] + sh[1]; back[i + 2] = pos[i + 2] + sh[2]; }
   if (fmt() !== 'whole') { let a = Infinity, b2 = -Infinity; for (let i = 0; i < back.length; i += 3) { a = Math.min(a, back[i]); b2 = Math.max(b2, back[i]); } for (let i = 0; i < back.length; i += 3) back[i] += res.shift[0] - (a + b2) / 2; }
-  const g = new THREE.BufferGeometry();
+  let g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(mmToModel(back), 3));
   const col = new Float32Array(nt * 9), c = new THREE.Color();
   for (let t = 0; t < nt; t++) { c.setRGB(...slotColor(m.get(ids[t]) || 1), THREE.SRGBColorSpace); for (let v = 0; v < 3; v++) { col[9 * t + 3 * v] = c.r; col[9 * t + 3 * v + 1] = c.g; col[9 * t + 3 * v + 2] = c.b; } }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g = toCreasedNormals(g, 0.6); // smooth shading like the print, sharp edges kept
   resultObj = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7 }));
   scene.add(resultObj);
   for (const o of edit) if (o) o.visible = false;
   $('viewRes').textContent = "Revenir à l'édition";
-  if (fmt() !== 'whole' && objs.length > 1) {
+  if (fmt() !== 'whole') {
     // pieces are laid out side by side: frame them all and give the size of each piece
     frame(resultObj); showResult.framed = true;
+    if (fmt() === 'flat' || fmt() === 'badge') { // lying flat: look from above
+      const t = ctl.target, d = cam.position.distanceTo(t); cam.position.set(t.x, t.y + d * 0.95, t.z + d * 0.32); ctl.update();
+    }
     const dims = objs.map(o => { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < o.pos.length; i++) { const k = i % 3; if (o.pos[i] < lo[k]) lo[k] = o.pos[i]; if (o.pos[i] > hi[k]) hi[k] = o.pos[i]; } return hi.map((v, k) => (v - lo[k]).toFixed(0)).join(' × '); });
-    $('stats').textContent = `${objs.length} pièces · ` + objs.map((o, i) => `${o.name || 'pièce ' + (i + 1)} : ${dims[i]} mm`).join(' · ');
+    $('stats').textContent = `${objs.length} pièce${objs.length > 1 ? 's' : ''} · ` + objs.map((o, i) => `${o.name || 'pièce ' + (i + 1)} : ${dims[i]} mm`).join(' · ');
   }
 }
 async function withBuild(fn) {
@@ -948,7 +972,7 @@ async function save(name, blob) {
 }
 let last = null;
 const fileBase = () => `${miis.map(m => m.name).join(' et ').slice(0, 60)} ${Math.round(+$('h').value)}mm`;
-const fmtSuffix = () => ({ whole: '', pieces: ' en pieces', keychain: ' porte-cles', badge: ' badge' })[fmt()];
+const fmtSuffix = () => ({ whole: '', pieces: ' en pieces', keychain: ' porte-cles', badge: ' badge', flat: ' porte-cles 2D' })[fmt()] || '';
 $('go').addEventListener('click', () => withBuild(async (res, objs) => {
   last = res; const name = fileBase() + fmtSuffix() + '.stl';
   if (await save(name, new Blob([toSTL(concatF(objs.map(o => o.pos)))], { type: 'model/stl' }))) log('Téléchargé : ' + name + (objs.length > 1 ? ` (${objs.length} pièces côte à côte)` : ''));
@@ -965,7 +989,7 @@ $('go3mf').addEventListener('click', () => withBuild(async (res, objs) => {
 }));
 $('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async (res, objs) => showResult(true, objs)); });
 
-window.__mii = { get cache() { return cache; }, exportObjects, camTo: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); }, faceBox: () => { const m = cur(); let o = null; m.root.traverse(x => { if (x.isMesh && /nose/i.test(x.name)) o = x; }); const b = new THREE.Box3().setFromObject(o || m.root, true); return [b.getCenter(new THREE.Vector3()).toArray(), b.getSize(new THREE.Vector3()).toArray()]; }, addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
+window.__mii = { THREE, cam, get cache() { return cache; }, exportObjects, camTo: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); }, faceBox: () => { const m = cur(); let o = null; m.root.traverse(x => { if (x.isMesh && /nose/i.test(x.name)) o = x; }); const b = new THREE.Box3().setFromObject(o || m.root, true); return [b.getCenter(new THREE.Vector3()).toArray(), b.getSize(new THREE.Vector3()).toArray()]; }, addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
 }
 </script>
 </body>

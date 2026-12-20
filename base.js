@@ -138,13 +138,13 @@ const ccw = r => area(r) > 0 ? r : r.slice().reverse();
 const prism = (M, poly, z0, z1, earcut) => { const p = ccw(poly); ringsSolid(M, [p.map(([x, y]) => [x, y, z0]), p.map(([x, y]) => [x, y, z1])], earcut); };
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const box = (M, x0, y0, z0, x1, y1, z1, earcut) => prism(M, rect(x0, y0, x1, y1), z0, z1, earcut);
-function cylinder(M, cx, cy, r, z0, z1, earcut, n = 24) { const p = []; for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; p.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } prism(M, p, z0, z1, earcut); }
-function cone(M, cx, cy, r, z0, h, n = 28) {
+function cylinder(M, cx, cy, r, z0, z1, earcut, n = 48) { const p = []; for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; p.push([cx + r * Math.cos(t), cy + r * Math.sin(t)]); } prism(M, p, z0, z1, earcut); }
+function cone(M, cx, cy, r, z0, h, n = 72) {
   const ring = [], apex = [cx, cy, z0 + h], c = [cx, cy, z0];
   for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; ring.push([cx + r * Math.cos(t), cy + r * Math.sin(t), z0]); }
   for (let i = 0; i < n; i++) { const a = ring[i], b = ring[(i + 1) % n]; M.tri(a, b, apex); M.tri(b, a, c); }
 }
-function sphere(M, cx, cy, cz, r, nLat = 12, nLon = 20) {
+function sphere(M, cx, cy, cz, r, nLat = 24, nLon = 40) {
   const P = (i, j) => { const th = i / nLat * Math.PI, ph = j / nLon * Math.PI * 2; return [cx + r * Math.sin(th) * Math.cos(ph), cy + r * Math.sin(th) * Math.sin(ph), cz + r * Math.cos(th)]; };
   const top = [cx, cy, cz + r], bot = [cx, cy, cz - r];
   for (let j = 0; j < nLon; j++) {
@@ -250,7 +250,7 @@ const DECOR = {
 function decor(kind, cx, cy, z, H, G, o, libs) {
   const { earcut } = libs, g = k => G[k] || (G[k] = new Mesh());
   if (kind === 'sapin') {
-    cylinder(g('tronc'), cx, cy, 0.04 * H, z - 0.3, z + 0.14 * H, earcut, 16);
+    cylinder(g('tronc'), cx, cy, 0.04 * H, z - 0.3, z + 0.14 * H, earcut, 32);
     cone(g('feuillage'), cx, cy, 0.17 * H, z + 0.1 * H, 0.22 * H);
     cone(g('feuillage'), cx, cy, 0.135 * H, z + 0.22 * H, 0.2 * H);
     cone(g('feuillage'), cx, cy, 0.1 * H, z + 0.33 * H, 0.18 * H);

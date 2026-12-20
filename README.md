@@ -19,17 +19,18 @@ Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en
   - *Pièces séparées* : tête, corps et socle à part, avec un tenon dans le cou et le logement correspondant dans la tête, plus une empreinte des pieds de 1 mm dans le socle pour coller. Chaque pièce est posée à plat et sort comme un objet séparé dans le slicer.
   - *Porte-clés* : la tête avec un anneau.
   - *Badge / magnet* : la tête coupée à plat au dos.
+  - *Porte-clés 2D* : les Mii vus de face, en aplats de couleur sur une plaque avec un contour et un anneau (3,4 mm, sans support). Plusieurs Mii sont reliés par une bande au sol.
 - **Aimants** : logements sous le socle ou au dos du badge, au diamètre et à l'épaisseur de tes aimants (+0,15 mm de jeu).
 - **Traits fins** : alerte si un trait du visage est plus fin que 0,8 mm, et option « Épaissir les traits fins » (+0,2 à +0,6 mm).
 - **Projets** : sauvegarde de toute la scène (Mii, poses, expressions, socle, couleurs) dans un fichier `.json` à rouvrir plus tard.
-- **Déplacement à la souris** : glisse un Mii dans l'aperçu pour le placer.
+- **Déplacement à la souris** : active « Déplacer les Mii » au-dessus de l'aperçu, puis glisse un Mii pour le placer (Échap pour arrêter).
 
 ## Fichiers
 - `index.html` : l'interface (three.js, earcut et d3-contour chargés depuis jsDelivr).
 - `core.js` : fermeture des pièces, lissage, relief du visage, export STL.
 - `pose.js` : transfert de pose et réglages manuels.
 - `base.js` : socle et texte en relief.
-- `parts.js` : découpe en pièces, porte-clés, badge, aimants (opérations booléennes avec Manifold).
+- `parts.js` : découpe en pièces, porte-clés, badge, porte-clés 2D, aimants (opérations booléennes avec Manifold, couleurs suivies à travers les découpes).
 - `threemf.js` : écriture du 3MF peint (`paint_color` et `slic3rpe:mmu_segmentation`).
 - `poses.json` : rotations des os pour les 30 poses, relatives à la pose en T.
 - `vendor/manifold/` : [Manifold](https://github.com/elalish/manifold) 4.0 (WebAssembly, licence Apache-2.0, voir `vendor/manifold/LICENSE`).
