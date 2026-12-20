@@ -1,15 +1,20 @@
 # Mii vers impression 3D
 
-Convertit un Mii exporté en `.glb` en fichier **STL imprimable**, directement dans le navigateur (rien n'est envoyé sur un serveur).
+Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en **figurine imprimable en 3D** (STL), directement dans le navigateur. Rien n'est envoyé sur un serveur.
 
-- Le visage (yeux, sourcils, bouche, trait du nez), qui n'est qu'une image transparente dans le `.glb`, est transformé en **relief**. Seuls les traits foncés sont en relief : le blanc des yeux et les dents restent à plat.
-- Les textures en miroir (par exemple les lunettes, dont un seul verre est dessiné) sont prises en compte.
-- Les facettes du modèle peuvent être **lissées** (subdivision de Loop, les angles vifs comme la frange restent nets).
-- Les petits trous des pièces sont bouchés pour que le slicer accepte le fichier.
-
-## Utilisation
-Ouvre le site, dépose ton `.glb`, règle la hauteur, le lissage et le relief, puis clique sur **Télécharger le STL**.
+## Fonctions
+- **Visage en relief** : les traits foncés de la texture du visage (contours, iris, sourcils, moustache, lunettes) deviennent du volume. Le blanc des yeux et les dents restent à plat. Les textures en miroir (lunettes) sont gérées.
+- **Lissage** des facettes (subdivision de Loop, les angles vifs comme la frange restent nets).
+- **30 poses** (14 du corps Wii U, 16 du corps Miitomo) transférées sur le squelette du Mii, avec vignettes du Mii lui-même.
+- **Réglages manuels** : tête (tourner, hocher, pencher), bras (lever, avant, coude), jambes (écarter, avant), buste.
+- **Coller l'état** d'un « Custom Render » de Mii Creator pour reprendre sa pose et l'orientation de la tête.
+- **Socle** rond, ovale, carré arrondi ou hexagonal, ajusté à la pose, avec le **nom en relief** (police M PLUS Rounded). Les pieds sont enfoncés de 0,6 mm pour une impression en une pièce.
 
 ## Fichiers
-- `index.html` : la page complète (three.js, earcut et d3-contour chargés depuis jsDelivr).
-- `core.js` : le même algorithme en module séparé, utilisable avec Node.
+- `index.html` : l'interface (three.js, earcut et d3-contour chargés depuis jsDelivr).
+- `core.js` : fermeture des pièces, lissage, relief du visage, export STL.
+- `pose.js` : transfert de pose et réglages manuels.
+- `base.js` : socle et texte en relief.
+- `poses.json` : rotations des os pour les 30 poses, relatives à la pose en T.
+
+Non affilié à Nintendo. Poses issues des modèles de corps utilisés par Mii Creator.

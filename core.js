@@ -19,7 +19,7 @@ export function buildPrintable(parts, opts, libs) {
   // scale: model units -> mm
   let minY = Infinity, maxY = -Infinity;
   for (const p of solids) for (let i = 1; i < p.pos.length; i += 3) { minY = Math.min(minY, p.pos[i]); maxY = Math.max(maxY, p.pos[i]); }
-  const S = targetH / (maxY - minY);
+  const S = opts.scale ?? (targetH / (maxY - minY));
   const relief = reliefMM / S, depth = depthMM / S, maxEdge = maxEdgeMM / S;
 
   const out = []; // flat triangle soup in model units
@@ -80,7 +80,8 @@ export function buildPrintable(parts, opts, libs) {
     const polys = contours().size([W, HH]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
     const dTris = triList(d);
     for (const poly of polys) {
-      const rings = poly.map(r => r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]));
+      const rings = poly.map(r => cleanRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]))).filter(r => r.length >= 3);
+      if (!rings.length) continue;
       if (Math.abs(ringArea(rings[0])) * w * h < 6) continue; // speck
       const flat = [], holes = [];
       for (const r of rings) { if (flat.length) holes.push(flat.length / 2); for (const q of r) flat.push(q[0], q[1]); }
@@ -130,7 +131,7 @@ export function buildPrintable(parts, opts, libs) {
     lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
     hi[0] = Math.max(hi[0], x); hi[1] = Math.max(hi[1], y); hi[2] = Math.max(hi[2], z);
   }
-  const off = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]];
+  const off = opts.center === false ? [0, 0, 0] : [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]];
   for (let i = 0; i < n; i += 3) { res[i] -= off[0]; res[i + 1] -= off[1]; res[i + 2] -= off[2]; }
   return { positions: res, featureStart, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], features: nFeat, capped };
 }
@@ -152,6 +153,25 @@ export function toSTL(positions) {
 }
 
 // ---------- helpers
+
+// drop duplicate and collinear points so earcut keeps every ring vertex (keeps walls and caps watertight)
+function cleanRing(r) {
+  let pts = r.slice(), changed = true;
+  while (changed && pts.length > 3) {
+    changed = false;
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = out.length ? out[out.length - 1] : pts[pts.length - 1], b = pts[i], c = pts[(i + 1) % pts.length];
+      const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      const same = Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
+      if (same || Math.abs(cr) < 1e-12) { changed = true; continue; }
+      out.push(b);
+    }
+    pts = out;
+  }
+  return pts;
+}
+
 function hasAlpha(img) { let t = 0; for (let i = 3; i < img.data.length; i += 28) if (img.data[i] < 128) { t++; if (t > 10) return true; } return false; }
 
 // Relief field of a decal: opaque AND dark pixels (white of the eyes, teeth stay flat).
