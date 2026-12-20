@@ -10,7 +10,8 @@ Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en
 - **30 poses** (14 du corps Wii U, 16 du corps Miitomo) transférées sur le squelette du Mii, avec vignettes du Mii lui-même.
 - **Réglages manuels** : tête (tourner, hocher, pencher), bras (lever, avant, coude), jambes (écarter, avant), buste.
 - **Coller l'état** d'un « Custom Render » de Mii Creator pour reprendre sa pose et l'orientation de la tête.
-- **Socle** rond, ovale, carré arrondi ou hexagonal, ajusté à la pose, avec le **nom en relief** (police M PLUS Rounded). Les pieds sont enfoncés de 0,6 mm pour une impression en une pièce.
+- **Socles à thème** : simple (rond, ovale, carré arrondi, hexagonal), **trophée** (gradins, anneau, plaque avec le nom), **rocher** (bord irrégulier) ou **podium** (une marche par Mii, numéros en relief). Ajustés à la pose, avec le texte en relief sur le dessus ou sur une plaque devant (police M PLUS Rounded). Les pieds sont enfoncés de 0,6 mm pour une impression en une pièce.
+- **Textures** du dessus (herbe, pavés, damier, parquet) et **décors** (sapin, ballon, banc, panneau avec texte), chacun avec sa propre couleur.
 
 - **Multicolore** : export **3MF peint** (chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer). Couleurs détectées automatiquement (peau, cheveux, haut, pantalon, traits du visage, socle, nom), regroupées selon le nombre de filaments (1 à 8), modifiables, avec un aperçu du résultat.
 

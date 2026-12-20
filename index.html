@@ -125,13 +125,22 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
   <details id="secBase" open aria-disabled="true">
     <summary>Socle</summary>
     <div class="box">
-      <div class="shapes" role="group" aria-label="Forme du socle">
+      <div class="shapes" id="styleBtns" role="group" aria-label="Style du socle" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <button data-st="simple" aria-pressed="true">Simple</button><button data-st="trophee">Trophée</button><button data-st="rocher">Rocher</button><button data-st="podium">Podium</button>
+      </div>
+      <div class="shapes" id="shapeBtns" role="group" aria-label="Forme du socle">
         <button data-s="none">Aucun</button><button data-s="round" aria-pressed="true">Rond</button><button data-s="oval">Ovale</button><button data-s="rect">Carré</button><button data-s="hex">Hexa</button>
       </div>
+      <label class="row">Texture du dessus<select id="tex"><option value="none">Aucune</option><option value="herbe">Herbe</option><option value="paves">Pavés</option><option value="damier">Damier</option><option value="parquet">Parquet</option></select></label>
       <label class="row">Texte sur le socle<input id="name" type="text" maxlength="40" placeholder="ex. Lorenzo & Ben"></label>
+      <label class="row">Place du texte<select id="tplace"><option value="top">Sur le dessus</option><option value="front">Sur une plaque devant</option></select><small id="tplaceHelp">Le trophée met le texte sur sa plaque. Le podium écrit le nom de chaque Mii sur sa marche.</small></label>
       <label class="row">Hauteur des lettres (mm)<input id="textH" type="number" min="3" max="20" step="0.5" value="7"></label>
+      <h3>Décors</h3>
+      <div id="decors"></div>
+      <label class="row" id="signRow" hidden>Texte du panneau<input id="signText" type="text" maxlength="20" value="Mii Plaza"></label>
+      <h3>Dimensions</h3>
       <label class="row">Épaisseur du socle (mm)<input id="baseT" type="number" min="2" max="15" step="0.5" value="4"></label>
-      <label class="row">Marge autour (mm)<input id="margin" type="number" min="1" max="30" step="1" value="5"><small>Espace entre les pieds (ou le texte) et le bord.</small></label>
+      <label class="row">Marge autour (mm)<input id="margin" type="number" min="1" max="30" step="1" value="5"><small>Espace entre les pieds (ou le texte, les décors) et le bord.</small></label>
     </div>
   </details>
 
@@ -172,7 +181,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 <li>Le visage du .glb est une image transparente. L'outil transforme ses traits foncés (contours, iris, sourcils, moustache, lunettes) en relief posé sur la tête. Le blanc des yeux et les dents restent à plat.</li>
 <li>Les expressions sont redessinées à partir du code du Mii par le serveur de rendu de Mii (mii-unsecure.ariankordi.net, ou celui de Mii Creator en secours). Ça demande une connexion à ce serveur, et cela ne marche pas dans l'aperçu intégré à Claude.</li>
 <li>Les 30 poses viennent des corps Wii U et Miitomo utilisés par Mii Creator. Elles sont transférées sur le squelette de chaque Mii, puis ajustables avec les curseurs. Chaque Mii a sa pose et sa place.</li>
-<li>Le socle englobe tous les Mii. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
+<li>Socles : simple, trophée (gradins, anneau et plaque), rocher ou podium (une marche par Mii, le premier ajouté au centre). Textures du dessus (herbe, pavés, damier, parquet) et décors (sapin, ballon, banc, panneau), chacun avec sa couleur. Le socle englobe tous les Mii. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
 <li>Le fichier 3MF est « peint » : chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer. Dans le slicer, règle la couleur de chaque filament comme indiqué dans la section Couleurs.</li>
 <li>Pour l'impression : supports activés (bras, tête), couche de 0,12 à 0,16 mm. En dessous de 8 cm, les traits fins deviennent difficiles avec une buse de 0,4.</li>
 <li>Ce site n'est pas affilié à Nintendo. Merci à Mii Creator (mii.nxw.pw) pour les exports et les poses.</li>
@@ -197,7 +206,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { buildPrintable, toSTL, faceFeatureColors, cleanSoup } from './core.js';
 import { build3MF } from './threemf.js';
 import { makePoser } from './pose.js';
-import { buildBase, footprintOf } from './base.js';
+import { buildBase, buildPodium, podiumHeights, footprintOf } from './base.js';
 
 {
 const $ = id => document.getElementById(id);
@@ -220,9 +229,11 @@ const cam = new THREE.PerspectiveCamera(32, 1, 0.01, 100);
 const ctl = new OrbitControls(cam, canvas); ctl.enableDamping = true;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.8));
 const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(1.5, 3, 4); scene.add(sun);
-const baseMat = new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: .7 });
-const textMat = new THREE.MeshStandardMaterial({ color: 0x0a5cff, roughness: .6 });
-let baseObj = null, textObj = null;
+const baseMats = new Map(); // group -> material
+const matFor = g => { if (!baseMats.has(g)) baseMats.set(g, new THREE.MeshStandardMaterial({ color: 0xdfe3ea, roughness: .7 })); return baseMats.get(g); };
+let baseObjs = [];
+let style = 'simple';
+const DECORS = [['sapin', 'Sapin'], ['ballon', 'Ballon'], ['banc', 'Banc'], ['panneau', 'Panneau']];
 const resize = () => { const r = canvas.parentElement.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); };
 new ResizeObserver(resize).observe(canvas.parentElement);
 renderer.setAnimationLoop(() => { ctl.update(); renderer.render(scene, cam); });
@@ -289,8 +300,13 @@ function placeMii(m) {
   m.root.rotation.y = m.place.rot * Math.PI / 180;
   m.root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(m.root, true);
-  m.root.position.set(m.place.x / S, -box.min.y, -m.place.y / S);
+  m.root.position.set(m.place.x / S, -box.min.y + (m.lift || 0) / S, -m.place.y / S);
   m.root.updateMatrixWorld(true);
+}
+function setLifts() {
+  const T = +$('baseT').value || 4, hOf = podiumHeights(T, +$('h').value || 100, miis.length);
+  const low = hOf(99);
+  miis.forEach((m, i) => { m.lift = style === 'podium' && shape !== 'none' ? hOf(i + 1) - low : 0; });
 }
 const allMM = () => miis.map(m => rawMM(readParts(m.root)));
 function unionFootprint(list) {
@@ -301,38 +317,54 @@ function unionFootprint(list) {
   }
   return fp;
 }
+function baseOptions() {
+  const decor = {}; for (const [k] of DECORS) decor[k] = $('d_' + k).value;
+  return { shape, style, texture: $('tex').value, textPlace: $('tplace').value, decor, signText: $('signText').value, margin: +$('margin').value || 5, thickness: +$('baseT').value || 4, name: $('name').value, textHeight: +$('textH').value || 7, textRelief: 1, font: FONT, H: +$('h').value || 100, minHalf: (+$('h').value || 100) * 0.16, seed: 7 };
+}
+// pieces of the base in raw mm, z placed so the Miis' feet sink SINK into it
 function makeBase(mmList, minZ) {
   if (shape === 'none' || !mmList.length) return null;
-  const fp = unionFootprint(mmList);
-  if (minZ !== undefined) fp.minZ = minZ;
-  const T = +$('baseT').value || 4;
-  const b = buildBase({ footprint: fp, shape, margin: +$('margin').value || 5, thickness: T, name: $('name').value, textHeight: +$('textH').value || 7, textRelief: 1, font: FONT, minHalf: (+$('h').value || 100) * 0.16 }, libs);
-  const dz = fp.minZ + SINK - T;
-  for (const a of [b.base, b.text]) if (a) for (let i = 2; i < a.length; i += 3) a[i] += dz;
+  const o = baseOptions();
+  let b, dz;
+  if (style === 'podium') {
+    const fps = mmList.map(mm => footprintOf(mm));
+    // each Mii's footprint, without its lift
+    b = buildPodium({ ...o, miis: miis.map((m, i) => ({ fp: fps[i], rank: i + 1, name: m.name })) }, libs);
+    const mz = minZ !== undefined ? minZ : Math.min(...fps.map(f => f.minZ - 0));
+    const low = podiumHeights(o.thickness, o.H, miis.length)(99);
+    dz = Math.min(...fps.map((f, i) => f.minZ - (miis[i].lift || 0))) + SINK - low;
+    if (minZ !== undefined) dz = minZ + SINK - low;
+  } else {
+    const fp = unionFootprint(mmList);
+    if (minZ !== undefined) fp.minZ = minZ;
+    b = buildBase({ ...o, footprint: fp }, libs);
+    dz = fp.minZ + SINK - b.top;
+  }
+  for (const p of b.pieces) for (let i = 2; i < p.positions.length; i += 3) p.positions[i] += dz;
   return b;
 }
 
 // ---------- live preview
 function refresh() {
   if (!miis.length) return;
-  for (const m of miis) placeMii(m);
+  setLifts(); for (const m of miis) placeMii(m);
   const list = allMM();
-  for (const o of [baseObj, textObj]) if (o) { scene.remove(o); o.geometry.dispose(); }
-  baseObj = textObj = null;
+  for (const o of baseObjs) { scene.remove(o); o.geometry.dispose(); }
+  baseObjs = [];
   const b = makeBase(list);
-  if (b) {
-    const mk = (arr, mat) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(arr), 3)); g.computeVertexNormals(); const o = new THREE.Mesh(g, mat); scene.add(o); return o; };
-    baseObj = mk(b.base, baseMat);
-    if (b.text) textObj = mk(b.text, textMat);
+  if (b) for (const p of b.pieces) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(mmToModel(p.positions), 3)); g.computeVertexNormals();
+    const o = new THREE.Mesh(g, matFor(p.group)); scene.add(o); baseObjs.push(o);
   }
+  syncBaseRows(b ? [...new Set(b.pieces.map(p => p.group))] : []);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   const acc = a => { for (let i = 0; i < a.length; i += 3) { x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]); y0 = Math.min(y0, a[i + 1]); y1 = Math.max(y1, a[i + 1]); z0 = Math.min(z0, a[i + 2]); z1 = Math.max(z1, a[i + 2]); } };
-  list.forEach(acc); if (b) acc(b.base);
+  list.forEach(acc); if (b) b.pieces.forEach(p => acc(p.positions));
   const st = $('stats'); st.style.display = 'block';
   st.textContent = `${(x1 - x0).toFixed(0)} × ${(y1 - y0).toFixed(0)} × ${(z1 - z0).toFixed(0)} mm`;
 }
 function frame() {
-  const box = new THREE.Box3(); for (const m of miis) box.expandByObject(m.root, true);
+  const box = new THREE.Box3(); for (const m of miis) box.expandByObject(m.root, true); for (const o of baseObjs) box.expandByObject(o);
   const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
   const k = Math.max(s.y, s.x * 0.8);
   ctl.target.copy(c); cam.near = k / 100; cam.far = k * 50; cam.updateProjectionMatrix();
@@ -494,7 +526,11 @@ function remove(i) {
 }
 function arrange() {
   // side by side, about one shoulder width apart, centred
-  const H = +$('h').value || 100, gap = H * 0.42, n = miis.length;
+  const H = +$('h').value || 100, gap = H * (style === 'podium' ? 0.5 : 0.42), n = miis.length;
+  if (style === 'podium') { // 1st in the middle, 2nd on its left, 3rd on its right...
+    miis.forEach((m, i) => { const k = Math.ceil(i / 2) * (i % 2 ? -1 : 1); m.place = { x: k * gap, y: 0, rot: 0 }; });
+    return;
+  }
   miis.forEach((m, i) => { m.place = { x: (i - (n - 1) / 2) * gap, y: 0, rot: 0 }; });
 }
 let autoName = '';
@@ -544,14 +580,34 @@ function setupColors() {
     rows.push(...[...seen.entries()].sort((a, b) => (order.indexOf(a[0]) + 99) % 99 - (order.indexOf(b[0]) + 99) % 99).map(e => e[1]));
     m.faceClusters.forEach((f, i) => rows.push({ id: `face${i}@${mi}`, label: multi ? `${m.name} : visage ${colorName(f.color)}` : `Visage ${colorName(f.color)}`, color: f.color }));
   });
-  rows.push({ id: 'socle', label: 'Socle', color: [0.93, 0.93, 0.95] }, { id: 'nom', label: 'Texte', color: [0.04, 0.36, 1] });
   for (const r of rows) if (old.has(r.id)) r.color = old.get(r.id).color; // keep colours the user picked
-  autoSlots(); drawColors();
+  miiRows = rows; baseGroupsKey = null; syncBaseRows(lastBaseGroups, true);
+}
+// rows of the base: one per element present (socle, texte, texture, anneau, décors...)
+let miiRows = [], baseRows = [], lastBaseGroups = [], baseGroupsKey = null;
+const baseColors = new Map(); // colours the user picked for base elements
+const BASE_LABEL = { socle: 'Socle', nom: 'Texte', texture: 'Texture du dessus', anneau: 'Anneau', plaque: 'Plaque', chiffre: 'Chiffres', tronc: 'Tronc du sapin', feuillage: 'Feuillage', ballon: 'Ballon', banc: 'Banc', panneau: 'Panneau' };
+function baseDefault(g) {
+  const tex = { herbe: '#4aa53a', paves: '#8c8f96', damier: '#1d1f24', parquet: '#a8743f' }[$('tex').value] || '#888888';
+  const socle = { simple: '#eeeef2', trophee: '#33363d', rocher: '#8e8a84', podium: '#f2f2f5' }[style];
+  const hex = { socle, nom: style === 'trophee' ? '#1d1f24' : '#0a5cff', texture: tex, anneau: '#d6a73a', plaque: '#d6a73a', chiffre: '#d6a73a', tronc: '#7a4a24', feuillage: '#2f8f3c', ballon: '#f4f4f4', banc: '#a8743f', panneau: '#c79552' }[g] || '#cccccc';
+  return hexToRgb(parseInt(hex.slice(1), 16));
+}
+function syncBaseRows(groups, force) {
+  lastBaseGroups = groups;
+  const key = groups.join(',') + '|' + style + '|' + $('tex').value;
+  if (!force && key === baseGroupsKey) return;
+  baseGroupsKey = key;
+  const order = ['socle', 'texture', 'nom', 'anneau', 'plaque', 'chiffre', 'tronc', 'feuillage', 'ballon', 'banc', 'panneau'];
+  baseRows = groups.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b)).map(g => ({ id: g, label: BASE_LABEL[g] || g, color: baseColors.get(g + '|' + style + '|' + $('tex').value) || baseDefault(g), base: true }));
+  rows = [...miiRows, ...baseRows];
+  if (!rows.length) return;
+  autoSlots(); drawColors(); paintPreview();
 }
 function autoSlots() {
   const N = +$('nfil').value || 1, slots = [];
   // biggest areas first so they get their own filament: all skins, shirts, trousers, hair, then faces, base, text
-  const prio = r => r.id.startsWith('face') ? 5 : r.id === 'socle' ? 6 : r.id === 'nom' ? 7 : ['peau', 'haut', 'pantalon', 'cheveux'].indexOf(r.id.split('@')[0]) + 1 || 4;
+  const prio = r => r.id.startsWith('face') ? 5 : r.id === 'socle' ? 6 : r.base ? 7 : ['peau', 'haut', 'pantalon', 'cheveux'].indexOf(r.id.split('@')[0]) + 1 || 4;
   for (const r of [...rows].sort((a, b) => prio(a) - prio(b))) {
     let best = -1, bd = 1e9; slots.forEach((c, i) => { const d = dist(c, r.color); if (d < bd) { bd = d; best = i; } });
     if (best >= 0 && (bd < 0.12 || slots.length >= N)) r.slot = best + 1;
@@ -563,11 +619,9 @@ function drawColors() {
   const host = $('colors'); host.textContent = '';
   const N = +$('nfil').value || 1;
   for (const r of rows) {
-    if (r.id === 'nom' && !$('name').value.trim()) continue;
-    if ((r.id === 'socle' || r.id === 'nom') && shape === 'none') continue;
     const row = document.createElement('div'); row.className = 'crow';
     const ci = document.createElement('input'); ci.type = 'color'; ci.value = rgbToHex(r.color); ci.setAttribute('aria-label', 'Couleur : ' + r.label);
-    ci.addEventListener('input', () => { r.color = hexToRgb(parseInt(ci.value.slice(1), 16)); drawSlots(); paintPreview(); });
+    ci.addEventListener('input', () => { r.color = hexToRgb(parseInt(ci.value.slice(1), 16)); if (r.base) baseColors.set(r.id + '|' + style + '|' + $('tex').value, r.color); drawSlots(); paintPreview(); });
     const lb = document.createElement('div'); lb.textContent = r.label;
     const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Filament pour ' + r.label);
     for (let i = 1; i <= N; i++) { const o = document.createElement('option'); o.value = i; o.textContent = 'Filament ' + i; sel.append(o); }
@@ -583,15 +637,33 @@ function drawSlots() {
   for (const n of used) { const s = document.createElement('span'); const i = document.createElement('i'); i.style.background = rgbToHex(slotColor(n)); s.append(i, document.createTextNode('Filament ' + n)); host.append(s); }
 }
 function paintPreview() {
-  baseMat.color.setRGB(...slotColor((rows.find(r => r.id === 'socle') || {}).slot || 1), THREE.SRGBColorSpace);
-  textMat.color.setRGB(...slotColor((rows.find(r => r.id === 'nom') || {}).slot || 1), THREE.SRGBColorSpace);
+  for (const [g, mat] of baseMats) { const r = rows.find(x => x.id === g); if (r) mat.color.setRGB(...slotColor(r.slot), THREE.SRGBColorSpace); }
   if (resultObj) showResult(true);
 }
 $('nfil').addEventListener('change', () => { autoSlots(); drawColors(); paintPreview(); });
 
 // ---------- base controls
-document.querySelectorAll('.shapes button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('.shapes button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (rows.length) drawColors(); soon(); }));
-for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); if (id === 'name' && rows.length) drawColors(); soon(); });
+document.querySelectorAll('#shapeBtns button').forEach(b => b.addEventListener('click', () => { shape = b.dataset.s; document.querySelectorAll('#shapeBtns button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); soon(); }));
+document.querySelectorAll('#styleBtns button').forEach(b => b.addEventListener('click', () => {
+  const was = style; style = b.dataset.st; document.querySelectorAll('#styleBtns button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  if (shape === 'none') { shape = 'round'; document.querySelectorAll('#shapeBtns button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.s === 'round'))); }
+  if ((style === 'podium') !== (was === 'podium') && miis.length) { arrange(); syncSliders(); }
+  updateBaseUI(); clearTimeout(tm); if (resultObj) showResult(false); refresh(); frame();
+}));
+for (const [k, label] of DECORS) {
+  const l = document.createElement('label'); l.className = 'row'; l.textContent = label;
+  const sel = document.createElement('select'); sel.id = 'd_' + k;
+  for (const [v, t] of [['none', 'Aucun'], ['left', 'À gauche'], ['right', 'À droite'], ['back', 'Derrière']]) { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.append(o); }
+  sel.addEventListener('change', () => { updateBaseUI(); clearTimeout(tm); if (resultObj) showResult(false); refresh(); frame(); });
+  l.append(sel); $('decors').append(l);
+}
+function updateBaseUI() {
+  $('signRow').hidden = $('d_panneau').value === 'none';
+  $('shapeBtns').style.display = style === 'podium' ? 'none' : '';
+  $('tplace').disabled = style === 'trophee' || style === 'podium';
+}
+for (const id of ['tex', 'tplace', 'signText']) $(id).addEventListener('input', () => soon());
+for (const id of ['name', 'textH', 'baseT', 'margin', 'h']) $(id).addEventListener('input', () => { if (id === 'h') setScale(); soon(); });
 
 // ---------- load one or more files
 async function addFiles(files) {
@@ -630,10 +702,11 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 // ---------- build the printable scene
 let cache = { key: null, res: null };
 function buildAll() {
-  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place, m.expr, m.code]), shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
+  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place, m.expr, m.code]), baseOptions(), $('h').value, $('s').value, $('r').value]);
   if (cache.key === key) return cache.res;
   const rel = +$('r').value || 0.6;
   const pieces = [], rawList = []; let mz = Infinity;
+  setLifts();
   miis.forEach((m, mi) => {
     placeMii(m);
     const parts = readParts(m.root);
@@ -645,7 +718,7 @@ function buildAll() {
     pieces.push([cl.positions, ids]);
   });
   const b = makeBase(rawList, mz);
-  if (b) { pieces.push([b.base, 'socle']); if (b.text) pieces.push([b.text, 'nom']); }
+  if (b) for (const p of b.pieces) pieces.push([p.positions, p.group]);
   let n = 0; for (const [p] of pieces) n += p.length;
   const all = new Float32Array(n), tri = []; let k = 0;
   for (const [p, ids] of pieces) { all.set(p, k); k += p.length; for (let t = 0; t < p.length / 9; t++) tri.push(typeof ids === 'string' ? ids : ids[t]); }
@@ -660,7 +733,7 @@ const slotsOf = res => { const m = new Map(rows.map(r => [r.id, r.slot])); retur
 // result view: the printable scene coloured by filament, at its place in the preview
 function showResult(on) {
   if (resultObj) { scene.remove(resultObj); resultObj.geometry.dispose(); resultObj = null; }
-  const edit = [...miis.map(m => m.root), baseObj, textObj];
+  const edit = [...miis.map(m => m.root), ...baseObjs];
   if (!on || !cache.res) { for (const o of edit) if (o) o.visible = true; $('viewRes').textContent = 'Voir le résultat'; return; }
   const res = cache.res, sl = slotsOf(res), nt = res.positions.length / 9;
   const back = new Float32Array(res.positions.length);
