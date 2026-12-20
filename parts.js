@@ -29,8 +29,10 @@ export function toManifold(pos, ids) {
   for (let t = 0; t < nt; t++) { const r = find(vid[3 * t]); if (!comps.has(r)) comps.set(r, []); comps.get(r).push(t); }
   const list = []; let rejected = 0;
   for (const tris of comps.values()) {
-    const loc = new Map(), vp = [], tv = new Uint32Array(tris.length * 3), fid = ids ? new Uint32Array(tris.length) : null;
-    tris.forEach((t, i) => { if (fid) fid[i] = labOf(ids[t]); for (let k = 0; k < 3; k++) { const g = vid[3 * t + k]; let l = loc.get(g); if (l === undefined) { l = vp.length / 3; vp.push(V[3 * g], V[3 * g + 1], V[3 * g + 2]); loc.set(g, l); } tv[3 * i + k] = l; } });
+    const loc = new Map(), vp = [], tvl = [], fl = [];
+    tris.forEach(t => { if (ids) fl.push(labOf(ids[t])); for (let k = 0; k < 3; k++) { const g = vid[3 * t + k]; let l = loc.get(g); if (l === undefined) { l = vp.length / 3; vp.push(V[3 * g], V[3 * g + 1], V[3 * g + 2]); loc.set(g, l); } tvl.push(l); } });
+    capHoles(vp, tvl, fl);
+    const tv = new Uint32Array(tvl), fid = ids ? new Uint32Array(fl) : null;
     try {
       const mesh = { numProp: 3, vertProperties: new Float32Array(vp), triVerts: tv };
       if (fid) { if (SOUP_ID < 0) SOUP_ID = Manifold.reserveIDs(1); mesh.faceID = fid; mesh.runIndex = new Uint32Array([0, tv.length]); mesh.runOriginalID = new Uint32Array([SOUP_ID]); }
@@ -38,7 +40,24 @@ export function toManifold(pos, ids) {
       if (!m.isEmpty()) list.push(m);
     } catch (e) { rejected++; }
   }
-  return { solid: list.length ? Manifold.union(list).withPrecision(1e-4) : Manifold.cube([0, 0, 0]), rejected };
+  return { solid: list.length ? Manifold.union(list).withPrecision(1e-4) : Manifold.union([]), rejected };
+}
+// a piece cut out of a welded whole (head welded to the body at the neck...) is open: close each
+// boundary loop with a fan around its centre, coloured like the triangle next to it
+function capHoles(vp, tv, fl) {
+  const cnt = new Map(), next = new Map(), side = new Map();
+  for (let t = 0; t < tv.length / 3; t++) for (let k = 0; k < 3; k++) { const a = tv[3 * t + k], b = tv[3 * t + (k + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
+  for (let t = 0; t < tv.length / 3; t++) for (let k = 0; k < 3; k++) { const a = tv[3 * t + k], b = tv[3 * t + (k + 1) % 3], key = a < b ? a + ',' + b : b + ',' + a; if (cnt.get(key) === 1) { if (next.has(b)) return; next.set(b, a); side.set(b, t); } }
+  const seen = new Set();
+  for (const s of next.keys()) {
+    if (seen.has(s)) continue;
+    const loop = []; let v = s;
+    while (!seen.has(v)) { seen.add(v); loop.push(v); v = next.get(v); if (v === undefined) return; }
+    if (v !== s || loop.length < 3) continue;
+    let c = [0, 0, 0]; for (const q of loop) for (let k = 0; k < 3; k++) c[k] += vp[3 * q + k] / loop.length;
+    const ci = vp.length / 3; vp.push(...c);
+    for (let i = 0; i < loop.length; i++) { const a = loop[i], b = loop[(i + 1) % loop.length]; tv.push(a, b, ci); if (fl.length) fl.push(fl[side.get(a)]); }
+  }
 }
 export function toSoup(m, fallback = 'socle') {
   // booleans leave slivers along the cuts; collapse edges shorter than ~5 µm so slicers that merge
@@ -97,6 +116,7 @@ export function recolor(soup, refPos, refIds) {
 }
 const cyl = (a, b, r) => { // cylinder from point a to point b
   const { Manifold } = M, d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d);
+  if (!(L > 1e-6) || !(r > 0)) return Manifold.union([]);
   const c = Manifold.cylinder(L, r, r, 40);
   const ax = Math.atan2(Math.hypot(d[0], d[1]), d[2]) * 180 / Math.PI, az = Math.atan2(d[1], d[0]) * 180 / Math.PI;
   return c.rotate([0, ax, 0]).rotate([0, 0, az]).translate(a);
@@ -116,12 +136,20 @@ export function separatePieces(pieces, o) {
   for (const [mi, { head, body }] of byMii) {
     if (!head || !body) continue;
     let H = toManifold(head.pos, head.ids).solid, B = toManifold(body.pos, body.ids).solid;
+    if (H.isEmpty() || B.isEmpty()) { // nothing to separate: keep the Mii in one piece
+      const W = H.add(B); out.push({ name: o.names[mi], solid: W, ref: head.ids.length ? head : body }); allBody.push(W); continue;
+    }
     // flat feet: cut the bottom of the feet level with the top of the base (or the floor)
     const fz = o.floors ? o.floors[mi] : o.floorZ;
     if (fz !== undefined) B = B.trimByPlane([0, 0, 1], fz);
     // neck peg: from inside the neck up into the head, along the neck -> head direction
     const { neck, headC, r } = o.necks[mi];
-    const dir = [headC[0] - neck[0], headC[1] - neck[1], headC[2] - neck[2]], L = Math.hypot(...dir), u = dir.map(v => v / L);
+    const dir = [headC[0] - neck[0], headC[1] - neck[1], headC[2] - neck[2]], L = Math.hypot(...dir);
+    if (!(L > 0.5) || ![...neck, ...headC].every(Number.isFinite)) { // no usable neck: no peg
+      H = H.subtract(B.asOriginal()); allBody.push(B);
+      out.push({ name: o.names[mi] + ' - tête', solid: H, ref: head }, { name: o.names[mi] + ' - corps', solid: B, ref: body }); continue;
+    }
+    const u = dir.map(v => v / L);
     const a = neck.map((v, k) => v - u[k] * r * 1.6), b = neck.map((v, k) => v + u[k] * r * 2.4);
     const peg = cyl(a, b, r), hole = cyl(neck.map((v, k) => v - u[k] * r * 2), neck.map((v, k) => v + u[k] * (r * 2.4 + 0.5)), r + 0.2);
     B = B.add(peg);
