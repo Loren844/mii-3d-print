@@ -707,7 +707,7 @@ $('go3mf').addEventListener('click', () => withBuild(async res => {
 }));
 $('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async () => showResult(true)); });
 
-window.__mii = { addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
+window.__mii = { camTo: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); }, faceBox: () => { const m = cur(); let o = null; m.root.traverse(x => { if (x.isMesh && /nose/i.test(x.name)) o = x; }); const b = new THREE.Box3().setFromObject(o || m.root, true); return [b.getCenter(new THREE.Vector3()).toArray(), b.getSize(new THREE.Vector3()).toArray()]; }, addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
 }
 </script>
 </body>

@@ -32,51 +32,93 @@ export function buildPrintable(parts, opts, libs) {
   // ---------- solids: weld + cap holes, geometry untouched otherwise
   let capped = 0; const smoothHeads = [];
   const smooth = opts.smooth ?? 3, creaseDeg = opts.creaseDeg ?? 55;
-  for (const p of solids) {
-    const { verts, tris } = weld(p.pos, p.idx);
-    const loops = boundaryLoops(tris);
-    for (const loop of loops) {
-      if (loop.length < 3) continue;
+  // weld each part and find its holes
+  const W_ = solids.map(p => { const w = weld(p.pos, p.idx); return { ...w, loops: boundaryLoops(w.tris).filter(l => l.length >= 3), joined: new Set() }; });
+  // parts designed to meet (shirt and trousers at the waist...): when a hole of one part lies exactly
+  // on a hole of another, snap the points together and leave both open, so the two surfaces join
+  // into one closed shell instead of two caps lying on top of each other
+  const eps = (maxY - minY) * 2e-4;
+  let joined = 0;
+  for (let a = 0; a < W_.length; a++) for (let b = a + 1; b < W_.length; b++) {
+    for (const [ia, la] of W_[a].loops.entries()) for (const [ib, lb] of W_[b].loops.entries()) {
+      if (W_[a].joined.has(ia) || W_[b].joined.has(ib) || la.length !== lb.length) continue;
+      const match = la.map(va => { let best = -1, bd = Infinity; for (const vb of lb) { const d = len(sub(W_[a].verts[va], W_[b].verts[vb])); if (d < bd) { bd = d; best = vb; } } return bd <= eps ? best : -1; });
+      if (match.some(m => m < 0) || new Set(match).size !== lb.length) continue;
+      la.forEach((va, i) => { W_[a].verts[va] = W_[b].verts[match[i]].slice(); });
+      W_[a].joined.add(ia); W_[b].joined.add(ib); joined++;
+    }
+  }
+  // other near-touching points between two parts (hair edge along the head...): a slicer merges points
+  // closer than ~0.002 mm, which would glue the two surfaces into non-manifold edges. Move such points
+  // of one part 0.04 mm toward its own centre: invisible, but keeps the parts apart.
+  const near = 0.03 / S, push = 0.04 / S;
+  for (let a = 0; a < W_.length; a++) {
+    const ctr = [0, 0, 0]; for (const v of W_[a].verts) for (let k = 0; k < 3; k++) ctr[k] += v[k] / W_[a].verts.length;
+    const keep = new Set(); W_[a].loops.forEach((l, i) => { if (W_[a].joined.has(i)) l.forEach(v => keep.add(v)); });
+    for (let b = 0; b < W_.length; b++) {
+      if (b === a || (b < a)) continue;
+      const vb = W_[b].verts;
+      W_[a].verts.forEach((va, i) => {
+        if (keep.has(i)) return;
+        for (const q of vb) if (Math.abs(q[0] - va[0]) < near && Math.abs(q[1] - va[1]) < near && Math.abs(q[2] - va[2]) < near && len(sub(q, va)) < near) {
+          const d = norm(sub(ctr, va)); W_[a].verts[i] = add(va, mul(d, push)); break;
+        }
+      });
+    }
+  }
+  solids.forEach((p, pi) => {
+    const { verts, tris, loops, joined: jn } = W_[pi];
+    loops.forEach((loop, li) => {
+      if (jn.has(li)) return;
       const c = [0, 0, 0];
       for (const v of loop) for (let k = 0; k < 3; k++) c[k] += verts[v][k] / loop.length;
       const ci = verts.push(c) - 1;
       // loop follows boundary edge direction a->b as in existing faces; cap uses b->a
       for (let i = 0; i < loop.length; i++) tris.push([loop[(i + 1) % loop.length], loop[i], ci]);
       capped++;
-    }
+    });
     let V = verts, Tr = tris;
     for (let l = 0; l < smooth; l++) ({ V, T: Tr } = loopSubdivide(V, Tr, creaseDeg));
     curG = gid(p.groupKey || p.name || 'piece', p.groupLabel || p.name || 'Pièce', p.color || [0.8, 0.8, 0.8]);
     for (const t of Tr) pushTri(V[t[0]], V[t[1]], V[t[2]]);
-    if (heads.includes(p)) smoothHeads.push({ V, T: Tr });
-  }
-  log(`${solids.length} pièces ${smooth ? 'lissées (niveau ' + smooth + ')' : 'gardées telles quelles'}, ${capped} trous bouchés`);
+    if (heads.includes(p)) smoothHeads.push({ V, T: Tr, p });
+  });
+  log(`${solids.length} pièces ${smooth ? 'lissées (niveau ' + smooth + ')' : 'gardées telles quelles'}, ${capped} trous bouchés, ${joined} jonctions soudées`);
 
   const featureStart = out.length / 9;
   // head triangles for projection (with vertex normals)
   // coarse head (original) for a fast first hit, smoothed head in a hash grid for the exact hit
-  const coarse = [];
-  for (const h of heads) {
-    const n = h.idx ? h.idx.length : h.pos.length / 3;
-    for (let i = 0; i < n; i += 3) {
-      const ids = [0, 1, 2].map(k => h.idx ? h.idx[i + k] : i + k);
-      coarse.push({ P: ids.map(j => [h.pos[3 * j], h.pos[3 * j + 1], h.pos[3 * j + 2]]) });
+  const H = maxY - minY;
+  const makeHead = list => {
+    const coarse = [];
+    for (const h of list) {
+      const n = h.idx ? h.idx.length : h.pos.length / 3;
+      for (let i = 0; i < n; i += 3) {
+        const ids = [0, 1, 2].map(k => h.idx ? h.idx[i + k] : i + k);
+        coarse.push({ P: ids.map(j => [h.pos[3 * j], h.pos[3 * j + 1], h.pos[3 * j + 2]]) });
+      }
     }
-  }
-  const fine = [];
-  for (const { V, T } of smoothHeads) {
-    const VN = V.map(() => [0, 0, 0]);
-    for (const t of T) { const n = cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]])); for (const i of t) { VN[i][0] += n[0]; VN[i][1] += n[1]; VN[i][2] += n[2]; } }
-    for (const t of T) { const P = t.map(i => V[i]); fine.push({ P, N: t.map(i => norm(VN[i])), fn: norm(cross(sub(P[1], P[0]), sub(P[2], P[0]))) }); }
-  }
-  const H = maxY - minY, cell = H * 0.01, grid = new Map();
-  const ck = (x, y, z) => x + ',' + y + ',' + z;
-  fine.forEach((t, i) => {
-    const lo = [0, 1, 2].map(k => Math.floor(Math.min(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
-    const hi = [0, 1, 2].map(k => Math.floor(Math.max(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
-    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) { const k = ck(x, y, z); let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(i); }
-  });
-  const headTris = { coarse, fine, grid, cell, ck, R: H * 0.03 };
+    const fine = [];
+    for (const { V, T, p } of smoothHeads) {
+      if (!list.includes(p)) continue;
+      const VN = V.map(() => [0, 0, 0]);
+      for (const t of T) { const n = cross(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]])); for (const i of t) { VN[i][0] += n[0]; VN[i][1] += n[1]; VN[i][2] += n[2]; } }
+      for (const t of T) { const P = t.map(i => V[i]); fine.push({ P, N: t.map(i => norm(VN[i])), fn: norm(cross(sub(P[1], P[0]), sub(P[2], P[0]))) }); }
+    }
+    const cell = H * 0.01, grid = new Map();
+    const ck = (x, y, z) => x + ',' + y + ',' + z;
+    fine.forEach((t, i) => {
+      const lo = [0, 1, 2].map(k => Math.floor(Math.min(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
+      const hi = [0, 1, 2].map(k => Math.floor(Math.max(t.P[0][k], t.P[1][k], t.P[2][k]) / cell));
+      for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) { const k = ck(x, y, z); let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(i); }
+    });
+    return { coarse, fine, grid, cell, ck, R: H * 0.03 };
+  };
+  const headAll = makeHead(heads);
+  // the nose outline is drawn on a flat card in front of the nose: lay it on the face around the nose,
+  // not on the steep 3D nose itself (where it would stand up like a fin)
+  const faceOnly = heads.filter(h => !/nose/i.test(h.name || ''));
+  const headFace = faceOnly.length ? makeHead(faceOnly) : headAll;
 
   // ---------- decals -> relief
   let nFeat = 0;
@@ -84,8 +126,9 @@ export function buildPrintable(parts, opts, libs) {
     const { W, H: HH, vals, u0, v0, w, h } = decalField(d, opts.darkThreshold ?? 0.62);
     const polys = contours().size([W, HH]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
     const dTris = triList(d);
+    const headTris = /noseline/i.test(d.name || '') ? headFace : headAll;
     for (const poly of polys) {
-      const rings = unpinch(jitter(poly.map(r => cleanRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]))).filter(r => r.length >= 3), 0.02 / w));
+      const rings = unpinch(jitter(poly.map(r => cleanRing(spaceRing(smoothRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]), 2), 0.6 / w))).filter(r => r.length >= 3), 0.02 / w));
       if (!rings.length) continue;
       if (Math.abs(ringArea(rings[0])) * w * h < 6) continue; // speck
       const flat = [], holes = [];
@@ -99,12 +142,10 @@ export function buildPrintable(parts, opts, libs) {
       curG = gid(fk.key, fk.label, fk.color);
       // lift, refine (uniform midpoint subdivision keeps mesh conforming)
       let L;
-      for (let lvl = 0; ; lvl++) {
-        L = uvs.map(uv => liftUV(uv, dTris, headTris, d));
-        let me = 0;
-        for (const t of T) for (let k = 0; k < 3; k++) { const a = L[t[k]], b = L[t[(k + 1) % 3]]; if (a && b) me = Math.max(me, len(sub(a.p, b.p))); }
-        if (me <= maxEdge || lvl >= 5) break;
-        ({ uvs, T } = subdivide(uvs, T));
+      L = uvs.map(uv => liftUV(uv, dTris, headTris, d));
+      for (let lvl = 0; lvl < 8; lvl++) {
+        const r = refineInterior(uvs, T, L, maxEdge, uv => liftUV(uv, dTris, headTris, d));
+        if (!r) break; ({ uvs, T, L } = r);
       }
       if (L.some(x => !x)) T = T.filter(t => t.every(i => L[i]));
       if (!T.length) continue;
@@ -380,6 +421,53 @@ function rayTri(o, d, P) {
   const inv = 1 / det, tv = sub(o, P[0]), u = dot(tv, pv) * inv; if (u < 0 || u > 1) return null;
   const qv = cross(tv, e1), v = dot(d, qv) * inv; if (v < 0 || u + v > 1) return null;
   const t = dot(e2, qv) * inv; return t > 0 ? { t, u, v } : null;
+}
+
+// light Laplacian smoothing of a closed ring (removes the pixel staircase of traced contours)
+function smoothRing(r, it) {
+  let p = r;
+  for (let k = 0; k < it; k++) p = p.map((q, i) => { const a = p[(i + p.length - 1) % p.length], b = p[(i + 1) % p.length]; return [q[0] * 0.5 + (a[0] + b[0]) * 0.25, q[1] * 0.5 + (a[1] + b[1]) * 0.25]; });
+  return p;
+}
+// keep points at least `min` apart along the ring (no micro-segments a slicer would collapse)
+function spaceRing(r, min) {
+  const out = [r[0]];
+  for (let i = 1; i < r.length; i++) { const q = out[out.length - 1]; if (Math.hypot(r[i][0] - q[0], r[i][1] - q[1]) >= min) out.push(r[i]); }
+  while (out.length > 3 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < min) out.pop();
+  return out;
+}
+// split interior edges longer than maxEdge (in 3D); boundary edges are never split, so the
+// outline keeps its own points and the mesh stays conforming. Returns null when nothing to split.
+function refineInterior(uvs, T, L, maxEdge, lift) {
+  const key = (a, b) => a < b ? a + ',' + b : b + ',' + a;
+  const cnt = new Map();
+  for (const t of T) for (let k = 0; k < 3; k++) { const e = key(t[k], t[(k + 1) % 3]); cnt.set(e, (cnt.get(e) || 0) + 1); }
+  const mid = new Map(); uvs = uvs.slice(); L = L.slice();
+  for (const [e, n] of cnt) {
+    if (n !== 2) continue;
+    const [a, b] = e.split(',').map(Number);
+    if (!L[a] || !L[b] || len(sub(L[a].p, L[b].p)) <= maxEdge) continue;
+    const uv = [(uvs[a][0] + uvs[b][0]) / 2, (uvs[a][1] + uvs[b][1]) / 2];
+    mid.set(e, uvs.push(uv) - 1); L.push(lift(uv));
+  }
+  if (!mid.size) return null;
+  const d3 = (i, j) => (L[i] && L[j]) ? len(sub(L[i].p, L[j].p)) : 0;
+  const NT = [];
+  for (const t of T) {
+    const m = [0, 1, 2].map(k => mid.get(key(t[k], t[(k + 1) % 3])) ?? -1);
+    const s = m.filter(x => x >= 0).length;
+    if (s === 0) { NT.push(t); continue; }
+    if (s === 3) { const [a, b, c] = t, [ab, bc, ca] = m; NT.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]); continue; }
+    // rotate so that the first split edge is edge 0 (a-b)
+    let r = 0; while (m[r] < 0) r++;
+    if (s === 2 && m[(r + 2) % 3] >= 0) r = (r + 2) % 3; // edges r and r+1 split
+    const a = t[r], b = t[(r + 1) % 3], c = t[(r + 2) % 3], ab = m[r], bc = m[(r + 1) % 3];
+    if (s === 1) { NT.push([a, ab, c], [ab, b, c]); continue; }
+    // ab and bc split: corner triangle at b, then the quad a-ab-bc-c by its shorter diagonal
+    NT.push([ab, b, bc]);
+    if (d3(a, bc) <= d3(ab, c)) NT.push([a, ab, bc], [a, bc, c]); else NT.push([a, ab, c], [ab, bc, c]);
+  }
+  return { uvs, T: NT, L };
 }
 
 function subdivide(uvs, T) {
