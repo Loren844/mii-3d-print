@@ -6,6 +6,7 @@ Transforme un Mii exporté en `.glb` depuis [Mii Creator](https://mii.nxw.pw) en
 - **Visage en relief** : les traits foncés de la texture du visage (contours, iris, sourcils, moustache, lunettes) deviennent du volume. Le blanc des yeux et les dents restent à plat. Les textures en miroir (lunettes) sont gérées.
 - **Lissage** des facettes (subdivision de Loop, les angles vifs comme la frange restent nets).
 - **Plusieurs Mii** dans la même scène : chacun avec sa pose, ses réglages et sa place (gauche/droite, avant/arrière, rotation), sur un socle commun. Échelle commune pour garder les tailles relatives.
+- **61 expressions** par Mii (sourire, colère, clins d'œil, amoureux, chat, chien…), redessinées à partir du code « Mii Studio data » par le serveur de rendu mii-unsecure.ariankordi.net (celui de Mii Creator en secours).
 - **30 poses** (14 du corps Wii U, 16 du corps Miitomo) transférées sur le squelette du Mii, avec vignettes du Mii lui-même.
 - **Réglages manuels** : tête (tourner, hocher, pencher), bras (lever, avant, coude), jambes (écarter, avant), buste.
 - **Coller l'état** d'un « Custom Render » de Mii Creator pour reprendre sa pose et l'orientation de la tête.

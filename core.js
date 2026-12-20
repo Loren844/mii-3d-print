@@ -85,7 +85,7 @@ export function buildPrintable(parts, opts, libs) {
     const polys = contours().size([W, HH]).thresholds([127.5])(vals)[0].coordinates; // MultiPolygon, pixel coords
     const dTris = triList(d);
     for (const poly of polys) {
-      const rings = poly.map(r => cleanRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]))).filter(r => r.length >= 3);
+      const rings = unpinch(jitter(poly.map(r => cleanRing(r.slice(0, -1).map(([x, y]) => [u0 + x / w, v0 + y / h]))).filter(r => r.length >= 3), 0.02 / w));
       if (!rings.length) continue;
       if (Math.abs(ringArea(rings[0])) * w * h < 6) continue; // speck
       const flat = [], holes = [];
@@ -109,6 +109,9 @@ export function buildPrintable(parts, opts, libs) {
       if (L.some(x => !x)) T = T.filter(t => t.every(i => L[i]));
       if (!T.length) continue;
       const top = L.map(x => x && add(x.p, mul(x.n, relief)));
+      // skip features too small to print (and that would only leave slivers in the mesh)
+      let aSum = 0; for (const t of T) aSum += len(cross(sub(top[t[1]], top[t[0]]), sub(top[t[2]], top[t[0]]))) / 2;
+      if (aSum * S * S < (opts.minFeatureMM2 ?? 0.25)) continue;
       const bot = L.map(x => x && sub(x.p, mul(x.n, depth)));
       // orient each triangle so its top faces outward
       T = T.map(t => {
@@ -162,6 +165,34 @@ export function toSTL(positions) {
 }
 
 // ---------- helpers
+// Contour points sit on a half-pixel grid, so many are exactly collinear without being neighbours;
+// earcut can then run a diagonal through one of them (T-junction -> crossing walls). A tiny,
+// deterministic jitter (about 1/100 pixel) breaks those exact alignments.
+function jitter(rings, amp) {
+  let k = 0;
+  return rings.map(r => r.map(([x, y]) => { k++; const a = Math.sin(k * 12.9898) * 43758.5453, b = Math.sin(k * 78.233) * 12543.1234; return [x + (a - Math.floor(a) - 0.5) * amp, y + (b - Math.floor(b) - 0.5) * amp]; }));
+}
+
+function unpinch(rings, eps = 1e-6) {
+  // points that touch another point or another segment of the polygon (figure-8, hole touching
+  // the outline): nudge them a little toward the inside of their own ring so walls never cross
+  const segs = [];
+  rings.forEach((r, ri) => r.forEach((p, i) => segs.push([ri, i, p, r[(i + 1) % r.length]])));
+  const d2 = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy; let t = l ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); const x = a[0] + t * dx - p[0], y = a[1] + t * dy - p[1]; return x * x + y * y; };
+  return rings.map((r, ri) => r.map((p, i) => {
+    const n = r.length;
+    let touch = false;
+    for (const [sr, si, a, b] of segs) {
+      if (sr === ri && (si === i || (si + 1) % n === i)) continue; // its own two segments
+      if (Math.abs(p[0] - a[0]) > 1e3 * eps && Math.abs(p[0] - b[0]) > 1e3 * eps && (p[0] - a[0]) * (p[0] - b[0]) > 0) continue; // quick reject
+      if (d2(p, a, b) < eps * eps) { touch = true; break; }
+    }
+    if (!touch) return p;
+    const a = r[(i + n - 1) % n], b = r[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    return [p[0] + (mx - p[0]) * 0.2, p[1] + (my - p[1]) * 0.2];
+  }));
+}
+
 
 // drop duplicate and collinear points so earcut keeps every ring vertex (keeps walls and caps watertight)
 function cleanRing(r) {
@@ -389,4 +420,42 @@ function loopSubdivide(V, T, creaseDeg) {
     NT.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
   }
   return { V: NV, T: NT };
+}
+
+// Final clean-up of a triangle soup: drop degenerate triangles and triangles that share no edge
+// with any other (stray slivers). Returns { positions, keep } where keep[i] says if triangle i stayed.
+export function cleanSoup(positions) {
+  const nt = positions.length / 9, map = new Map(), id = new Uint32Array(nt * 3);
+  const f32 = new Float32Array(3), u32 = new Uint32Array(f32.buffer);
+  for (let i = 0; i < nt * 3; i++) {
+    f32[0] = positions[3 * i]; f32[1] = positions[3 * i + 1]; f32[2] = positions[3 * i + 2];
+    const k = u32[0] + ',' + u32[1] + ',' + u32[2];
+    let j = map.get(k); if (j === undefined) { j = map.size; map.set(k, j); } id[i] = j;
+  }
+  const edges = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  const keep = new Uint8Array(nt);
+  for (let t = 0; t < nt; t++) {
+    const a = id[3 * t], b = id[3 * t + 1], c = id[3 * t + 2];
+    if (a === b || b === c || a === c) continue;
+    keep[t] = 1;
+    for (const e of [ek(a, b), ek(b, c), ek(c, a)]) edges.set(e, (edges.get(e) || 0) + 1);
+  }
+  // coincident triangles (same three vertices) enclose no volume: drop every copy
+  const tk = t => { const v = [id[3 * t], id[3 * t + 1], id[3 * t + 2]].sort((x, y) => x - y); return v[0] + ',' + v[1] + ',' + v[2]; };
+  const seen = new Map();
+  for (let t = 0; t < nt; t++) if (keep[t]) { const k = tk(t); seen.set(k, (seen.get(k) || 0) + 1); }
+  for (let t = 0; t < nt; t++) if (keep[t] && seen.get(tk(t)) > 1) {
+    keep[t] = 0;
+    const a = id[3 * t], b = id[3 * t + 1], c = id[3 * t + 2];
+    for (const e of [ek(a, b), ek(b, c), ek(c, a)]) edges.set(e, edges.get(e) - 1);
+  }
+  for (let t = 0; t < nt; t++) {
+    if (!keep[t]) continue;
+    const a = id[3 * t], b = id[3 * t + 1], c = id[3 * t + 2];
+    if (edges.get(ek(a, b)) === 1 && edges.get(ek(b, c)) === 1 && edges.get(ek(c, a)) === 1) keep[t] = 0;
+  }
+  let n = 0; for (let t = 0; t < nt; t++) n += keep[t];
+  const out = new Float32Array(n * 9); let k = 0;
+  for (let t = 0; t < nt; t++) if (keep[t]) { out.set(positions.subarray(9 * t, 9 * t + 9), k); k += 9; }
+  return { positions: out, keep };
 }

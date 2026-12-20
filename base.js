@@ -31,7 +31,7 @@ export function textPolygons(text, heightMM, font, contours) {
   const d = x.getImageData(0, 0, W, H).data, vals = new Float64Array(W * H);
   for (let i = 0; i < W * H; i++) vals[i] = d[4 * i + 3];
   const polys = contours().size([W, H]).thresholds([127.5])(vals)[0].coordinates;
-  const out = polys.map(poly => poly.map(r => cleanRing(r.slice(0, -1).map(([px_, py]) => [(px_ - W / 2) / ppm, -(py - H / 2) / ppm]))).filter(r => r.length >= 3)).filter(p => p.length);
+  const out = polys.map(poly => unpinch(jitter(poly.map(r => cleanRing(r.slice(0, -1).map(([px_, py]) => [(px_ - W / 2) / ppm, -(py - H / 2) / ppm]))).filter(r => r.length >= 3), 0.02 / ppm))).filter(p => p.length);
   return { polys: out, w: W / ppm, h: H / ppm };
 }
 
@@ -51,6 +51,35 @@ export function cleanRing(r) {
     pts = out;
   }
   return pts;
+}
+
+
+// Contour points sit on a half-pixel grid, so many are exactly collinear without being neighbours;
+// earcut can then run a diagonal through one of them (T-junction -> crossing walls). A tiny,
+// deterministic jitter (about 1/100 pixel) breaks those exact alignments.
+function jitter(rings, amp) {
+  let k = 0;
+  return rings.map(r => r.map(([x, y]) => { k++; const a = Math.sin(k * 12.9898) * 43758.5453, b = Math.sin(k * 78.233) * 12543.1234; return [x + (a - Math.floor(a) - 0.5) * amp, y + (b - Math.floor(b) - 0.5) * amp]; }));
+}
+
+function unpinch(rings, eps = 1e-6) {
+  // points that touch another point or another segment of the polygon (figure-8, hole touching
+  // the outline): nudge them a little toward the inside of their own ring so walls never cross
+  const segs = [];
+  rings.forEach((r, ri) => r.forEach((p, i) => segs.push([ri, i, p, r[(i + 1) % r.length]])));
+  const d2 = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy; let t = l ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); const x = a[0] + t * dx - p[0], y = a[1] + t * dy - p[1]; return x * x + y * y; };
+  return rings.map((r, ri) => r.map((p, i) => {
+    const n = r.length;
+    let touch = false;
+    for (const [sr, si, a, b] of segs) {
+      if (sr === ri && (si === i || (si + 1) % n === i)) continue; // its own two segments
+      if (Math.abs(p[0] - a[0]) > 1e3 * eps && Math.abs(p[0] - b[0]) > 1e3 * eps && (p[0] - a[0]) * (p[0] - b[0]) > 0) continue; // quick reject
+      if (d2(p, a, b) < eps * eps) { touch = true; break; }
+    }
+    if (!touch) return p;
+    const a = r[(i + n - 1) % n], b = r[(i + 1) % n], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    return [p[0] + (mx - p[0]) * 0.2, p[1] + (my - p[1]) * 0.2];
+  }));
 }
 
 function area(r) { let s = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }

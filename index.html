@@ -47,6 +47,10 @@ h3{margin:6px 0 0;font-size:14px;color:var(--mute);font-weight:600}
 #poses{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:300px;overflow:auto;padding:2px}
 #poses button{aspect-ratio:3/4;border:2px solid transparent;border-radius:10px;background:var(--soft);padding:0;cursor:pointer;position:relative;overflow:hidden}
 #poses button[aria-pressed=true]{border-color:var(--acc)}
+#exprs{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:300px;overflow:auto;padding:2px}
+#exprs button{border:2px solid transparent;border-radius:10px;background:var(--soft);padding:2px;cursor:pointer;font-size:11px;line-height:1.15;color:var(--mute);min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+#exprs button[aria-pressed=true]{border-color:var(--acc)}
+#exprs img{width:100%;aspect-ratio:1;object-fit:contain;display:block}
 #poses img{width:100%;height:100%;object-fit:contain;display:block}
 #poses span{position:absolute;left:3px;top:2px;font-size:11px;color:var(--mute)}
 textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px;font-size:14px}
@@ -110,6 +114,14 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
     </div>
   </details>
 
+  <details id="secExpr" open aria-disabled="true">
+    <summary id="exprTitle">Expression</summary>
+    <div class="box">
+      <label class="row" style="grid-template-columns:minmax(0,1fr)">Code du Mii (« Mii Studio data »)<input id="code" type="text" spellcheck="false" autocomplete="off" placeholder="ex. 080037030d02053102…"><small>Dans Mii Creator : ouvre le Mii, Exporter, « Show other raw data formats », puis copie « Mii Studio data ». Il faut ce code pour changer l'expression : le visage est redessiné par le serveur de rendu de Mii (mii-unsecure.ariankordi.net).</small></label>
+      <div id="exprs" role="group" aria-label="Expressions"></div>
+    </div>
+  </details>
+
   <details id="secBase" open aria-disabled="true">
     <summary>Socle</summary>
     <div class="box">
@@ -158,6 +170,7 @@ textarea{width:100%;min-height:60px;border:1px solid var(--line);border-radius:1
 <h2>Comment ça marche</h2>
 <ul>
 <li>Le visage du .glb est une image transparente. L'outil transforme ses traits foncés (contours, iris, sourcils, moustache, lunettes) en relief posé sur la tête. Le blanc des yeux et les dents restent à plat.</li>
+<li>Les expressions sont redessinées à partir du code du Mii par le serveur de rendu de Mii (mii-unsecure.ariankordi.net, ou celui de Mii Creator en secours). Ça demande une connexion à ce serveur, et cela ne marche pas dans l'aperçu intégré à Claude.</li>
 <li>Les 30 poses viennent des corps Wii U et Miitomo utilisés par Mii Creator. Elles sont transférées sur le squelette de chaque Mii, puis ajustables avec les curseurs. Chaque Mii a sa pose et sa place.</li>
 <li>Le socle englobe tous les Mii. Les pieds sont enfoncés de 0,6 mm dedans pour que tout s'imprime en une seule pièce.</li>
 <li>Le fichier 3MF est « peint » : chaque triangle porte son numéro de filament, lu par Bambu Studio, OrcaSlicer et PrusaSlicer. Dans le slicer, règle la couleur de chaque filament comme indiqué dans la section Couleurs.</li>
@@ -181,7 +194,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import earcut from 'earcut';
 import { contours } from 'd3-contour';
 import { zipSync, strToU8 } from 'fflate';
-import { buildPrintable, toSTL, faceFeatureColors } from './core.js';
+import { buildPrintable, toSTL, faceFeatureColors, cleanSoup } from './core.js';
 import { build3MF } from './threemf.js';
 import { makePoser } from './pose.js';
 import { buildBase, footprintOf } from './base.js';
@@ -234,7 +247,7 @@ function readParts(root) {
   root.updateMatrixWorld(true);
   const out = [], v = new THREE.Vector3(), nm = new THREE.Matrix3();
   root.traverse(o => {
-    if (!o.isMesh || !o.geometry?.attributes?.position) return;
+    if (!o.isMesh || !o.geometry?.attributes?.position || !o.visible) return;
     const g = o.geometry, n = g.attributes.position.count;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); pos[3 * i] = v.x; pos[3 * i + 1] = v.y; pos[3 * i + 2] = v.z; }
@@ -397,6 +410,67 @@ $('applyState').addEventListener('click', () => {
   } catch (e) { log("Ce texte n'est pas un état Mii Creator valide.", true); }
 });
 
+
+// ---------- expressions (face texture redrawn by a Mii renderer from the Mii's data)
+const RENDERERS = ['https://mii-unsecure.ariankordi.net', 'https://mii-renderer.nxw.pw'];
+const EXPR = [['normal','Normal'],['smile','Sourire'],['anger','Colère'],['sorrow','Tristesse'],['surprise','Surprise'],['blink','Yeux fermés'],
+ ['normal_open_mouth','Normal, bouche ouverte'],['smile_open_mouth','Sourire, bouche ouverte'],['anger_open_mouth','Colère, bouche ouverte'],['surprise_open_mouth','Surprise, bouche ouverte'],['sorrow_open_mouth','Tristesse, bouche ouverte'],['blink_open_mouth','Yeux fermés, bouche ouverte'],
+ ['wink_left','Clin d’œil (œil G ouvert)'],['wink_right','Clin d’œil (œil D ouvert)'],['wink_left_open_mouth','Clin d’œil G, bouche ouverte'],['wink_right_open_mouth','Clin d’œil D, bouche ouverte'],['like_wink_left','Clin d’œil souriant G'],['like_wink_right','Clin d’œil souriant D'],
+ ['frustrated','Frustré'],['19','Ennuyé'],['20','Ennuyé, bouche ouverte'],['21','Soupir, bouche droite'],['22','Soupir'],['23','Dégoûté, bouche droite'],['24','Dégoûté'],['25','Amoureux'],['26','Amoureux, bouche ouverte'],
+ ['27','Déterminé, bouche droite'],['28','Déterminé'],['29','Pleure, bouche droite'],['30','Pleure'],['31','Grand sourire, bouche droite'],['32','Grand sourire'],['33','Coquin'],['35','Résolu, bouche rigolote'],['36','Résolu, bouche rigolote ouverte'],
+ ['37','Fier'],['38','Fier, bouche ouverte'],['39','Résolu'],['40','Résolu, bouche ouverte'],['41','Incrédule'],['43','Rusé'],['45','Tire la langue'],['47','Innocent'],['49','Chat',1],['51','Chien',1],['53','Miam'],
+ ['55','Argent, bouche droite'],['56','Argent'],['57','Perplexe, bouche droite'],['58','Perplexe'],['59','Joyeux, bouche droite'],['60','Joyeux'],['61','Visage vide',2],['63','Grognon, bouche droite'],['64','Grognon'],
+ ['65','Ému, bouche droite'],['66','Ému (suppliant)'],['67','Chante, bouche petite'],['68','Chante'],['69','Stupéfait']];
+const cleanCode = c => c.replace(/\s+/g, '');
+const exprURL = (base, code, id, extra) => `${base}/miis/image.png?data=${encodeURIComponent(code)}&expression=${encodeURIComponent(id)}&verifyCharInfo=0&${extra}`;
+function meshesOf(m) { const o = { mask: null, nose: [], all: [] }; m.root.traverse(x => { if (!x.isMesh) return; const n = `${x.name} ${(Array.isArray(x.material) ? x.material[0] : x.material)?.name || ''}`; if (/\bmask\b/i.test(n)) o.mask = x; if (/nose/i.test(n)) o.nose.push(x); }); return o; }
+async function setExpression(m, id) {
+  const ms = meshesOf(m);
+  if (!ms.mask) { log("Ce modèle n'a pas de masque de visage : impossible de changer l'expression.", true); return; }
+  if (!m.origMap) m.origMap = ms.mask.material.map;
+  const mod = (EXPR.find(e => e[0] === id) || [])[2] || 0;
+  if (id === null) { // back to the face of the .glb
+    ms.mask.material.map = m.origMap; ms.mask.material.needsUpdate = true; ms.mask.visible = true; ms.nose.forEach(x => x.visible = true);
+    m.expr = null; drawExprs(); soon(); return;
+  }
+  const code = cleanCode(m.code || '');
+  if (!code) { log("Colle d'abord le code du Mii (Mii Studio data).", true); return; }
+  log('Chargement du visage…');
+  let bmp = null, lastErr = '';
+  for (const base of RENDERERS) {
+    try {
+      const r = await fetch(exprURL(base, code, id, 'scale=1&drawStageMode=mask_only&width=1024'));
+      if (!r.ok) { lastErr = 'HTTP ' + r.status; continue; }
+      bmp = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', imageOrientation: 'none' }); break;
+    } catch (e) { lastErr = e.message; }
+  }
+  logEl.lastChild?.remove();
+  if (!bmp) { log(`Le serveur de rendu n'a pas répondu (${lastErr}). Vérifie le code du Mii, ou réessaie plus tard.`, true); return; }
+  const tex = new THREE.Texture(bmp); tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = m.origMap.wrapS; tex.wrapT = m.origMap.wrapT; tex.needsUpdate = true;
+  if (!ms.mask.userData.ownMat) { ms.mask.material = ms.mask.material.clone(); ms.mask.userData.ownMat = true; }
+  ms.mask.material.map = tex; ms.mask.material.needsUpdate = true;
+  ms.mask.visible = mod !== 2; ms.nose.forEach(x => x.visible = mod === 0);
+  m.expr = id; drawExprs();
+  setupColors(); soon();
+}
+function drawExprs() {
+  const host = $('exprs'); host.textContent = '';
+  const m = cur(); if (!m) return;
+  $('exprTitle').textContent = 'Expression de ' + m.name; if (cleanCode($('code').value) !== (m.code || '')) $('code').value = m.code || '';
+  const code = cleanCode(m.code || '');
+  const items = [[null, 'Visage du fichier'], ...EXPR];
+  for (const [id, label] of items) {
+    const b = document.createElement('button'); b.setAttribute('aria-pressed', String((m.expr ?? null) === id)); b.title = label;
+    if (id !== null && code) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = exprURL(RENDERERS[0], code, id, 'type=face&width=96&scale=1'); b.append(img); }
+    const t = document.createElement('span'); t.textContent = label; b.append(t);
+    if (id !== null && !code) b.disabled = true;
+    b.addEventListener('click', () => setExpression(m, id));
+    host.append(b);
+  }
+}
+let codeT; $('code').addEventListener('input', () => { clearTimeout(codeT); codeT = setTimeout(() => { const m = cur(); if (!m) return; const c = cleanCode($('code').value); if (c === m.code) return; m.code = c; drawExprs(); }, 250); });
+
 // ---------- the Mii list
 function drawMiis() {
   const host = $('miis'); host.textContent = '';
@@ -411,7 +485,7 @@ function drawMiis() {
   host.append(add);
   $('miisBox').hidden = !miis.length;
 }
-function select(i) { active = i; drawMiis(); drawPoses(); syncSliders(); }
+function select(i) { active = i; drawMiis(); drawPoses(); syncSliders(); drawExprs(); }
 function remove(i) {
   const [m] = miis.splice(i, 1); scene.remove(m.root);
   active = Math.min(active, miis.length - 1);
@@ -531,13 +605,13 @@ async function addFiles(files) {
     catch (e) { log(`Impossible de lire ${file.name}. Il faut un .glb exporté depuis Mii Creator.`, true); console.error(e); continue; }
     const name = file.name.replace(/\.[^.]+$/, '').replace(/_all_body.*$/, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').slice(0, 30) || 'Mii';
     const root = gltf.scene; scene.add(root);
-    const m = { name: name.charAt(0).toUpperCase() + name.slice(1), root, poser: makePoser(THREE, root), pose: null, manual: {}, headQuat: null, place: { x: 0, y: 0, rot: 0 }, faceClusters: [], thumbs: [] };
+    const m = { name: name.charAt(0).toUpperCase() + name.slice(1), root, poser: makePoser(THREE, root), pose: null, manual: {}, headQuat: null, place: { x: 0, y: 0, rot: 0 }, faceClusters: [], thumbs: [], code: '', expr: null, origMap: null };
     if (m.poser) thumbs(m);
     miis.push(m);
   }
   if (!miis.length) return;
   $('empty').style.display = 'none';
-  for (const id of ['secPose', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
+  for (const id of ['secPose', 'secExpr', 'secBase', 'secColor', 'secPrint']) $(id).setAttribute('aria-disabled', 'false');
   setScale(); arrange(); defaultName();
   for (const m of miis) placeMii(m);
   setupColors(); paintPreview();
@@ -556,7 +630,7 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 // ---------- build the printable scene
 let cache = { key: null, res: null };
 function buildAll() {
-  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place]), shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
+  const key = JSON.stringify([miis.map(m => [m.name, m.pose?.name, m.manual, m.headQuat, m.place, m.expr, m.code]), shape, $('name').value, $('textH').value, $('baseT').value, $('margin').value, $('h').value, $('s').value, $('r').value]);
   if (cache.key === key) return cache.res;
   const rel = +$('r').value || 0.6;
   const pieces = [], rawList = []; let mz = Infinity;
@@ -566,7 +640,9 @@ function buildAll() {
     rawList.push(rawMM(parts));
     const r = buildPrintable(parts, { scale: S, center: false, smooth: +$('s').value, reliefMM: rel, depthMM: Math.max(0.8, rel * 1.3), faceKey: faceKeyFor(mi), log }, libs);
     for (let i = 2; i < r.positions.length; i += 3) mz = Math.min(mz, r.positions[i]);
-    pieces.push([r.positions, [...r.labels].map(g => { const k = r.groups[g].key; return k.includes('@') ? k : `${k}@${mi}`; })]);
+    const cl = cleanSoup(r.positions), ids = [];
+    for (let t = 0; t < r.labels.length; t++) if (cl.keep[t]) { const k = r.groups[r.labels[t]].key; ids.push(k.includes('@') ? k : `${k}@${mi}`); }
+    pieces.push([cl.positions, ids]);
   });
   const b = makeBase(rawList, mz);
   if (b) { pieces.push([b.base, 'socle']); if (b.text) pieces.push([b.text, 'nom']); }
@@ -631,7 +707,7 @@ $('go3mf').addEventListener('click', () => withBuild(async res => {
 }));
 $('viewRes').addEventListener('click', () => { if (resultObj) showResult(false); else withBuild(async () => showResult(true)); });
 
-window.__mii = { addFiles, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
+window.__mii = { addFiles, setExpression: (id, code) => { const m = cur(); if (code) m.code = code; return setExpression(m, id); }, get last() { return last; }, get rows() { return rows; }, get miis() { return miis; }, buildAll, select, setPose: i => { const b = $('poses').children[i]; b && b.click(); }, setPlace: (k, v) => { cur().place[k] = v; syncSliders(); refresh(); }, set: (k, v) => { cur().manual[k] = v; refresh(); } };
 }
 </script>
 </body>
